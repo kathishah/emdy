@@ -2,9 +2,10 @@ import { parse as parseYaml } from 'yaml';
 
 // Mermaid's Gantt axis picks its dates for the chart's width, and at the
 // reading column's width they can run into each other (a month of daily
-// YYYY-MM-DD dates). When the author set no interval, mermaid-render.ts
-// measures the drawn labels and, if they crowd, draws once more with the
-// shortest interval on this ladder whose labels fit.
+// YYYY-MM-DD dates). mermaid-render.ts measures the drawn labels and, if they
+// crowd, draws once more: with the shortest interval on this ladder whose
+// labels fit, or, when the author chose the interval, wide enough for its
+// labels, for the block to scale down to the column.
 
 /** Tick intervals to choose from, in Mermaid's own spelling. */
 export const GANTT_TICK_LADDER: readonly string[] = [
@@ -18,6 +19,11 @@ export const FALLBACK_TICK_INTERVAL = '1week';
 
 /** The least space between two axis labels for them to read as apart. */
 export const MIN_LABEL_GAP_PX = 4;
+
+/** How many columns wide a chart with an author's crowded interval may be
+ * drawn. Scaled down to the column, its text shrinks by as much, so past this
+ * the author's interval stands, crowded or not. */
+export const MAX_WIDEN = 2;
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -113,6 +119,32 @@ export function isGanttSvg(svg: string): boolean {
 /** How many labels as wide as the widest, with the gap after each, fit on the axis. */
 export function labelsThatFit(axisWidth: number, widestLabel: number, gap = MIN_LABEL_GAP_PX): number {
   return Math.floor(axisWidth / (widestLabel + gap));
+}
+
+/** A crowded axis: how long it is and where its labels sit. */
+export interface AxisLabels {
+  width: number;
+  spans: ReadonlyArray<{ left: number; right: number }>;
+}
+
+/** The width to draw a chart at so its most crowded axis has room for its
+ * labels, up to MAX_WIDEN columns. Each label needs room for the widest one
+ * and the gap, and the closest pair needs room for half of each and the gap
+ * between their centres, so labels Mermaid placed unevenly come apart too. */
+export function widthForLabels(columnWidth: number, axes: readonly AxisLabels[]): number {
+  let scale = 0;
+  for (const { width, spans } of axes) {
+    const widest = Math.max(...spans.map((span) => span.right - span.left));
+    scale = Math.max(scale, (spans.length * (widest + MIN_LABEL_GAP_PX)) / width);
+    const centred = spans
+      .map((span) => ({ centre: (span.left + span.right) / 2, half: (span.right - span.left) / 2 }))
+      .sort((a, b) => a.centre - b.centre);
+    for (let i = 1; i < centred.length; i++) {
+      const [a, b] = [centred[i - 1], centred[i]];
+      scale = Math.max(scale, (a.half + b.half + MIN_LABEL_GAP_PX) / (b.centre - a.centre));
+    }
+  }
+  return Math.min(Math.ceil(scale * columnWidth), MAX_WIDEN * columnWidth);
 }
 
 // A month counts as 30 days and a year (twelve months) as 365.

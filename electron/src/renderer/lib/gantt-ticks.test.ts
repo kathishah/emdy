@@ -9,6 +9,7 @@ import {
   labelsThatFit,
   MIN_LABEL_GAP_PX,
   pickTickInterval,
+  widthForLabels,
 } from './gantt-ticks';
 
 describe('labelsOverlap', () => {
@@ -97,6 +98,30 @@ describe('labelsThatFit', () => {
     expect(labelsThatFit(480, 60)).toBe(7);
     expect(labelsThatFit(480, 116)).toBe(4);
     expect(labelsThatFit(100, 200)).toBe(0);
+  });
+});
+
+describe('widthForLabels', () => {
+  /** `count` labels `wide` px wide, `pitch` px apart. */
+  const even = (count: number, wide: number, pitch: number) =>
+    Array.from({ length: count }, (_, i) => ({ left: i * pitch, right: i * pitch + wide }));
+
+  it('widens the column by what the most crowded axis lacks', () => {
+    // 10 × (60 + 4) = 640 px of labels on a 400 px axis.
+    expect(widthForLabels(616, [{ width: 400, spans: even(10, 60, 40) }])).toBe(Math.ceil(1.6 * 616));
+    expect(widthForLabels(616, [{ width: 400, spans: even(5, 60, 80) }, { width: 400, spans: even(10, 60, 40) }])).toBe(Math.ceil(1.6 * 616));
+  });
+
+  it('pulls apart the closest pair when the labels would fit on average', () => {
+    // 4 × 64 = 256 px fits 400, but two labels' centres are 50 px apart and need 64.
+    const spans = [{ left: 0, right: 60 }, { left: 100, right: 160 }, { left: 150, right: 210 }, { left: 300, right: 360 }];
+    expect(widthForLabels(616, [{ width: 400, spans }])).toBe(Math.ceil((64 / 50) * 616));
+  });
+
+  it('stops at twice the column, past which the labels stay as crowded as the author made them', () => {
+    // 3.2 columns' worth of labels, as a six-month chart with weekly dates needs.
+    expect(widthForLabels(616, [{ width: 466, spans: even(27, 56, 17) }])).toBe(2 * 616);
+    expect(widthForLabels(616, [{ width: 100, spans: [{ left: 0, right: 60 }, { left: 0, right: 60 }] }])).toBe(2 * 616);
   });
 });
 

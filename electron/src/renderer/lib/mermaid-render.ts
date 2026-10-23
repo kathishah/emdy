@@ -5,7 +5,8 @@
 // - Mermaid's config is global, so each initialize() + render() pair runs in a
 //   queue; otherwise a render could pick up another diagram's theme.
 // - A Gantt whose axis dates crowd each other is drawn once more with a tick
-//   interval whose labels fit (gantt-ticks.ts); only that drawing is kept.
+//   interval whose labels fit (gantt-ticks.ts), or, when the author chose the
+//   interval, wider, to be scaled down to the column; only that drawing is kept.
 // - Only a Gantt chart takes its width from the column, so only a Gantt is
 //   drawn at the measured width; everything else is drawn at the default
 //   column's, and a zoom step or a resize doesn't redraw it.
@@ -18,6 +19,7 @@ import { planDiagramRender, resolveThemeSurface } from './diagram-config';
 import { liftDiagramStyles } from './diagram-directives';
 import {
   authorSetTickInterval,
+  type AxisLabels,
   FALLBACK_TICK_INTERVAL,
   GANTT_TICK_LADDER,
   ganttSpanMs,
@@ -26,6 +28,7 @@ import {
   labelsOverlap,
   labelsThatFit,
   pickTickInterval,
+  widthForLabels,
 } from './gantt-ticks';
 import { DIAGRAM_FONT_FAMILY, type DiagramTheme } from './mermaid-theme';
 import { CONTENT_WIDTHS } from './types';
@@ -215,12 +218,11 @@ function renderContainer(columnWidth: number, fontFamily: string): HTMLDivElemen
 }
 
 /** Puts the drawing in the container and measures each axis (a Gantt can have
- * one above as well as below). When labels on any of them run into each other,
- * returns how many labels fit on the most crowded one; otherwise null. */
-function crowdedAxisFit(container: HTMLElement, svg: string): number | null {
+ * one above as well as below), returning those whose labels run into each other. */
+function crowdedAxes(container: HTMLElement, svg: string): AxisLabels[] {
   container.innerHTML = svg;
   try {
-    let fit: number | null = null;
+    const crowded: AxisLabels[] = [];
     for (const axis of Array.from(container.querySelectorAll('.grid'))) {
       const spans = Array.from(axis.querySelectorAll('.tick text'), (label) => label.getBoundingClientRect())
         // An empty label takes no room.
@@ -233,13 +235,21 @@ function crowdedAxisFit(container: HTMLElement, svg: string): number | null {
         line && line.right > line.left
           ? line.right - line.left
           : Math.max(...spans.map((box) => box.right)) - Math.min(...spans.map((box) => box.left));
-      const here = labelsThatFit(width, Math.max(...spans.map((box) => box.right - box.left)));
-      fit = fit === null ? here : Math.min(fit, here);
+      crowded.push({ width, spans });
     }
-    return fit;
+    return crowded;
   } finally {
     container.replaceChildren();
   }
+}
+
+/** How many labels fit on the most crowded axis, or null when none is crowded. */
+function crowdedAxisFit(container: HTMLElement, svg: string): number | null {
+  const crowded = crowdedAxes(container, svg);
+  if (!crowded.length) return null;
+  return Math.min(
+    ...crowded.map(({ width, spans }) => labelsThatFit(width, Math.max(...spans.map((box) => box.right - box.left))))
+  );
 }
 
 /** The chart's time range, from Mermaid's own parse of it (no drawing). */
@@ -285,9 +295,17 @@ async function renderNow(
     const draw = async () =>
       fillMarkersWith(applyRootCss((await mermaid.render(id, lifted.source, container)).svg, plan.rootCss), surface);
     let svg = await draw();
-    // Mermaid's Gantt axis can crowd its dates at the column's width. Unless
-    // the author chose an interval, draw once more with one whose labels fit.
-    if (isGanttSvg(svg) && !authorSetTickInterval(lifted.source)) {
+    // Mermaid's Gantt axis can crowd its dates at the column's width. An
+    // author's interval stays: the chart is drawn once more, wide enough for
+    // its labels, and the block scales it down to the column. Otherwise it is
+    // drawn once more with an interval whose labels fit.
+    if (isGanttSvg(svg) && authorSetTickInterval(lifted.source)) {
+      const crowded = crowdedAxes(container, svg);
+      if (crowded.length) {
+        container.style.width = `${widthForLabels(columnWidth, crowded)}px`;
+        svg = await draw();
+      }
+    } else if (isGanttSvg(svg)) {
       let fit = crowdedAxisFit(container, svg);
       if (fit !== null) {
         const redraw = async (tickInterval: string) => {

@@ -350,10 +350,42 @@ describe('crowded Gantt axes', () => {
     expect(mermaid.render).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves an author\'s interval alone even when its labels overlap', async () => {
-    drawFitting();
-    await renderDiagram('gantt\n    tickInterval 1day\n    A :a, 2026-01-01, 30d', light, 680);
-    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  describe('an author\'s own interval', () => {
+    const authored = 'gantt\n    tickInterval 1day\n    A :a, 2026-01-01, 30d';
+    // Ten 60 px labels 40 px apart on a 400 px axis need 10 × 64 = 640 px.
+    const dense = Array.from({ length: 10 }, (_, i): [number, number] => [i * 40, i * 40 + 60]);
+    const widths: string[] = [];
+    const drawWith = (spans: Array<[number, number]>) =>
+      mermaid.render.mockImplementation(async (_id: string, _src: string, container: HTMLElement) => {
+        widths.push(container.style.width);
+        return { svg: ganttSvg('author', spans, 1, [0, 400]) };
+      });
+    beforeEach(() => {
+      widths.length = 0;
+    });
+
+    it('draws a crowded chart once more, wide enough for its labels, and keeps the interval', async () => {
+      drawWith(dense);
+      const result = await renderDiagram(authored, light, 680);
+      expect(widths).toEqual(['680px', `${Math.ceil((640 / 400) * 680)}px`]);
+      // Drawn with the config it had: Mermaid reads the author's interval from the source.
+      expect(intervals()).toEqual([undefined]);
+      expect(mermaid.mermaidAPI.getDiagramFromText).not.toHaveBeenCalled();
+      expect(getCachedDiagram(authored, light, 680)).toBe(result);
+    });
+
+    it('draws wider when one pair overlaps though the labels would fit on average', async () => {
+      // 4 × 64 = 256 px fits the 400 px axis, but two centres are 50 px apart.
+      drawWith([[0, 60], [100, 160], [150, 210], [300, 360]]);
+      await renderDiagram(authored, light, 680);
+      expect(widths).toEqual(['680px', `${Math.ceil((64 / 50) * 680)}px`]);
+    });
+
+    it('draws one whose labels fit once', async () => {
+      drawWith(spaced);
+      await renderDiagram(authored, light, 680);
+      expect(widths).toEqual(['680px']);
+    });
   });
 
   it('draws a flowchart once, with no gantt settings', async () => {
