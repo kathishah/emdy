@@ -3,13 +3,14 @@ import { parse as parseYaml } from 'yaml';
 // Mermaid's Gantt axis picks its dates for the chart's width, and at the
 // reading column's width they can run into each other (a month of daily
 // YYYY-MM-DD dates). mermaid-render.ts measures the drawn labels and, if they
-// crowd, draws once more: with the shortest interval on this ladder whose
-// labels fit, or, when the author chose the interval, wide enough for its
-// labels, for the block to scale down to the column.
+// crowd, draws again: with the shortest interval on this ladder whose labels
+// fit, climbing while they still crowd, or, when the author chose the
+// interval, once more wide enough for its labels, for the block to scale down
+// to the column.
 
 /** Tick intervals to choose from, in Mermaid's own spelling. */
 export const GANTT_TICK_LADDER: readonly string[] = [
-  '1hour', '2hour', '3hour', '6hour', '12hour', '1day', '2day',
+  '1hour', '2hour', '3hour', '6hour', '12hour', '1day', '2day', '3day', '4day',
   '1week', '2week', '1month', '3month', '6month', '12month',
 ];
 

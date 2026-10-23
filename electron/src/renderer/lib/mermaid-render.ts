@@ -4,9 +4,9 @@
 //   first use: documents without diagrams never load it.
 // - Mermaid's config is global, so each initialize() + render() pair runs in a
 //   queue; otherwise a render could pick up another diagram's theme.
-// - A Gantt whose axis dates crowd each other is drawn once more with a tick
+// - A Gantt whose axis dates crowd each other is drawn again with a tick
 //   interval whose labels fit (gantt-ticks.ts), or, when the author chose the
-//   interval, wider, to be scaled down to the column; only that drawing is kept.
+//   interval, wider, to be scaled down to the column; only the last drawing is kept.
 // - Only a Gantt chart takes its width from the column, so only a Gantt is
 //   drawn at the measured width; everything else is drawn at the default
 //   column's, and a zoom step or a resize doesn't redraw it.
@@ -298,7 +298,7 @@ async function renderNow(
     // Mermaid's Gantt axis can crowd its dates at the column's width. An
     // author's interval stays: the chart is drawn once more, wide enough for
     // its labels, and the block scales it down to the column. Otherwise it is
-    // drawn once more with an interval whose labels fit.
+    // drawn again with an interval whose labels fit.
     if (isGanttSvg(svg) && authorSetTickInterval(lifted.source)) {
       const crowded = crowdedAxes(container, svg);
       if (crowded.length) {
@@ -306,21 +306,17 @@ async function renderNow(
         svg = await draw();
       }
     } else if (isGanttSvg(svg)) {
-      let fit = crowdedAxisFit(container, svg);
+      const fit = crowdedAxisFit(container, svg);
       if (fit !== null) {
-        const redraw = async (tickInterval: string) => {
+        const span = await ganttSpan(mermaid, lifted.source);
+        const first = span === null ? FALLBACK_TICK_INTERVAL : pickTickInterval(span, fit);
+        // Day ticks restart on each month's 1st (d3's timeDay.every), so an
+        // interval that fits on average can still put the 31st beside the
+        // 1st: climb on, a drawing at a time, until the labels are apart.
+        for (const tickInterval of GANTT_TICK_LADDER.slice(GANTT_TICK_LADDER.indexOf(first))) {
           mermaid.initialize({ ...config, gantt: { ...plan.config.gantt, tickInterval } });
           svg = await draw();
-        };
-        const span = await ganttSpan(mermaid, lifted.source);
-        if (span !== null) {
-          await redraw(pickTickInterval(span, fit));
-        } else {
-          for (const interval of GANTT_TICK_LADDER.slice(GANTT_TICK_LADDER.indexOf(FALLBACK_TICK_INTERVAL))) {
-            await redraw(interval);
-            fit = crowdedAxisFit(container, svg);
-            if (fit === null) break;
-          }
+          if (crowdedAxisFit(container, svg) === null) break;
         }
       }
     }

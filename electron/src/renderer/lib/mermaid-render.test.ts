@@ -264,13 +264,13 @@ describe('crowded Gantt axes', () => {
   };
   const source = 'gantt\n    dateFormat YYYY-MM-DD\n    A :a, 2026-01-01, 30d';
   const DAY = 24 * 3600 * 1000;
-  /** Mermaid's parse of a chart running `days` from 1 January 2026. */
-  const spanning = (days: number) =>
+  /** Mermaid's parse of a chart running `days` from `start` (1 January 2026). */
+  const spanning = (days: number, start = Date.UTC(2026, 0, 1)) =>
     mermaid.mermaidAPI.getDiagramFromText.mockResolvedValue({
       db: {
         getTasks: () => [
-          { startTime: new Date(Date.UTC(2026, 0, 1)), endTime: new Date(Date.UTC(2026, 0, 1) + days * DAY / 2) },
-          { startTime: new Date(Date.UTC(2026, 0, 1) + DAY / 4), endTime: new Date(Date.UTC(2026, 0, 1) + days * DAY) },
+          { startTime: new Date(start), endTime: new Date(start + days * DAY / 2) },
+          { startTime: new Date(start + DAY / 4), endTime: new Date(start + days * DAY) },
         ],
       },
     });
@@ -294,7 +294,7 @@ describe('crowded Gantt axes', () => {
     });
 
   it('redraws a crowded one-month chart once, a week apart, and caches the second drawing', async () => {
-    drawFitting();
+    drawFitting('1week');
     const result = await renderDiagram(source, light, 680);
     expect(mermaid.render).toHaveBeenCalledTimes(2);
     expect(mermaid.mermaidAPI.getDiagramFromText).toHaveBeenCalledWith(source);
@@ -305,7 +305,7 @@ describe('crowded Gantt axes', () => {
 
   it('gives a crowded two-day chart hours apart, not a week', async () => {
     spanning(2);
-    drawFitting();
+    drawFitting('12hour');
     await renderDiagram(source, light, 680);
     expect(intervals()).toEqual([undefined, '12hour']);
     expect(mermaid.render).toHaveBeenCalledTimes(2);
@@ -313,7 +313,7 @@ describe('crowded Gantt axes', () => {
 
   it('gives a crowded ten-year chart months apart in two drawings', async () => {
     spanning(3652);
-    drawFitting();
+    drawFitting('12month');
     await renderDiagram(source, light, 680);
     expect(intervals()).toEqual([undefined, '12month']);
     expect(mermaid.render).toHaveBeenCalledTimes(2);
@@ -321,11 +321,24 @@ describe('crowded Gantt axes', () => {
 
   it('fits the labels of the most crowded axis', async () => {
     // The top axis is half as wide: 3 labels fit, so a month's ticks are two weeks apart.
-    mermaid.render.mockImplementation(async () => ({
-      svg: ganttSvg('auto', crowded, 1).replace('</svg>', '') + ganttSvg('auto', crowded, 1, [0, 200]).replace(/^<svg[^>]*>/, ''),
-    }));
+    mermaid.render.mockImplementation(async () => {
+      const labels = lastInterval() === '2week' ? spaced : crowded;
+      return {
+        svg: ganttSvg('auto', labels, 1).replace('</svg>', '') + ganttSvg('auto', labels, 1, [0, 200]).replace(/^<svg[^>]*>/, ''),
+      };
+    });
     await renderDiagram(source, light, 680);
     expect(intervals()).toEqual([undefined, '2week']);
+  });
+
+  it('climbs on from the picked interval while its labels still crowd, as at a month end', async () => {
+    // 20 days from 20 January: 7 labels fit, so 3 days apart. d3 restarts day
+    // ticks on the 1st, so the 31st and the 1st land a day apart and crowd.
+    spanning(20, Date.UTC(2026, 0, 20));
+    drawFitting('4day');
+    const result = await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '3day', '4day']);
+    expect(result).toMatchObject({ ok: true, svg: expect.stringContaining('data-interval="4day"') });
   });
 
   it('climbs from a week when Mermaid can\'t give the dates', async () => {

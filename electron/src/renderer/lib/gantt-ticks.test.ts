@@ -89,7 +89,7 @@ describe('isGanttSvg', () => {
 
 describe('GANTT_TICK_LADDER', () => {
   it('runs from an hour to a year', () => {
-    expect(GANTT_TICK_LADDER).toEqual(['1hour', '2hour', '3hour', '6hour', '12hour', '1day', '2day', '1week', '2week', '1month', '3month', '6month', '12month']);
+    expect(GANTT_TICK_LADDER).toEqual(['1hour', '2hour', '3hour', '6hour', '12hour', '1day', '2day', '3day', '4day', '1week', '2week', '1month', '3month', '6month', '12month']);
   });
 });
 
@@ -135,6 +135,12 @@ describe('pickTickInterval', () => {
     expect(pickTickInterval(2 * DAY, 9)).toBe('6hour');
     expect(pickTickInterval(2 * DAY, 30)).toBe('2hour');
     expect(pickTickInterval(3 * 365 * DAY, 7)).toBe('6month');
+  });
+
+  it('keeps a short chart\'s dates between two days and a week', () => {
+    // R005: 16 days, 52 px YYYY-MM-DD labels on the 466 px axis of a 616 px column fit 8.
+    expect(pickTickInterval(16 * DAY, labelsThatFit(466, 52))).toBe('3day');
+    expect(pickTickInterval(16 * DAY, 5)).toBe('4day');
   });
 
   it('counts a year as 365 days and a month as 30', () => {
