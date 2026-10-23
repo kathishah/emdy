@@ -22,7 +22,12 @@ import {
   type ThemeVariableValue,
 } from './mermaid-theme';
 
-export type SurfaceRule = { kind: 'fixed'; color: string } | { kind: 'theme' };
+export type SurfaceRule =
+  | { kind: 'fixed'; color: string }
+  /** The author's theme variables come along for the readability guard. */
+  | { kind: 'theme'; variables?: AuthorVariables };
+
+type AuthorVariables = NonNullable<DiagramStyles['themeVariables']>;
 
 export interface DiagramRenderPlan {
   /** Everything for initialize except startOnLoad, securityLevel and
@@ -38,9 +43,13 @@ export interface DiagramRenderPlan {
   authored: boolean;
 }
 
-/** The least contrast a theme's text needs on the theme's own background
- * before Emdy puts the diagram on one of its code surfaces instead. */
+/** The least contrast a theme's text, and each text or title color the author
+ * set, needs on the theme's own background before Emdy looks at its code
+ * surfaces too. */
 export const MIN_SURFACE_CONTRAST = 3;
+/** The same for an author's line and graphic colors, which read as lines at
+ * far less contrast than text needs. */
+export const MIN_LINE_CONTRAST = 1.5;
 
 export function planDiagramRender(theme: DiagramTheme, styles: DiagramStyles, exportFont?: string): DiagramRenderPlan {
   // The export paths draw in a system font wherever the author named none.
@@ -75,7 +84,9 @@ export function planDiagramRender(theme: DiagramTheme, styles: DiagramStyles, ex
     if (styles.look) config.look = styles.look as MermaidConfig['look'];
     if (styles.themeCSS) config.themeCSS = styles.themeCSS;
     const surface: SurfaceRule =
-      background !== undefined && alpha === 1 ? { kind: 'fixed', color: background } : { kind: 'theme' };
+      background !== undefined && alpha === 1
+        ? { kind: 'fixed', color: background }
+        : { kind: 'theme', ...(styles.themeVariables ? { variables: styles.themeVariables } : {}) };
     return { config, fontFamily, surface, ...rootCss, authored };
   }
 
@@ -110,13 +121,42 @@ function withFont(
   return { ...variables, fontFamily, ...(fontSize ? { fontSize } : {}) };
 }
 
+// The theme variables that color something Mermaid draws on the diagram's own
+// surface: text, lines, arrows and axes, not text inside a node, slice or box
+// the author filled. xyChart and radar keep theirs in a group.
+const SURFACE_FOREGROUNDS = new Set([
+  'textColor', 'lineColor', 'titleColor', 'arrowheadColor', 'defaultLinkColor', 'signalColor', 'signalTextColor',
+  'loopTextColor', 'transitionColor', 'transitionLabelColor', 'relationColor', 'specialStateColor', 'todayLineColor',
+  'taskTextOutsideColor', 'gridColor', 'pieTitleTextColor', 'pieLegendTextColor', 'quadrantTitleFill',
+  'quadrantXAxisTextFill', 'quadrantYAxisTextFill',
+]);
+// Those that color lines and graphics rather than text, judged at MIN_LINE_CONTRAST.
+const LINE_FOREGROUNDS = new Set([
+  'lineColor', 'arrowheadColor', 'defaultLinkColor', 'signalColor', 'transitionColor', 'relationColor',
+  'specialStateColor', 'todayLineColor', 'gridColor',
+  'xyChart.xAxisLineColor', 'xyChart.yAxisLineColor', 'xyChart.xAxisTickColor', 'xyChart.yAxisTickColor',
+  'radar.axisColor',
+]);
+const GROUP_FOREGROUNDS = new Map<string, ReadonlySet<string>>([
+  ['xyChart', new Set([
+    'titleColor', 'legendTextColor', 'xAxisTitleColor', 'yAxisTitleColor', 'xAxisLabelColor', 'yAxisLabelColor',
+    'xAxisLineColor', 'yAxisLineColor', 'xAxisTickColor', 'yAxisTickColor',
+  ])],
+  ['radar', new Set(['axisColor'])],
+]);
+
 /** The surface for a diagram in its theme's own colors: the background the
- * theme resolved to, unless the theme's text wouldn't read on it (darkMode on a
- * light theme turns the text light and keeps the surface). Then Emdy's light or
- * dark code surface, whichever suits the text. */
+ * theme resolved to, while its text and every color the author set for
+ * something drawn on the surface read on it (text at MIN_SURFACE_CONTRAST,
+ * lines at MIN_LINE_CONTRAST). Otherwise the theme's surface or Emdy's light
+ * or dark code surface, whichever leaves the fewest of the author's colors
+ * unreadable, then the fewest of all, then reads best (darkMode on a light
+ * theme turns the text light and keeps the surface; a white line meant for a
+ * dark page wants the dark one). */
 export function resolveThemeSurface(
   resolved: { background?: string; textColor?: string } | undefined,
-  variants: { light: ColorScale; dark: ColorScale }
+  variants: { light: ColorScale; dark: ColorScale },
+  authorVariables?: AuthorVariables
 ): string {
   const light = flatten(variants.light.bgCode, '#ffffff');
   if (!resolved) return light;
@@ -124,10 +164,44 @@ export function resolveThemeSurface(
   // parseRgba reads are judged: other text counts as unset, and another
   // background is never the surface.
   const text = readsAsColor(resolved.textColor) ? resolved.textColor : '#000';
-  const { background } = resolved;
-  if (readsAsColor(background) && contrast(text, background) >= MIN_SURFACE_CONTRAST) return background;
-  const dark = flatten(variants.dark.bgCode, '#ffffff');
-  return contrast(text, dark) > contrast(text, light) ? dark : light;
+  const authored = authorForegrounds(authorVariables);
+  // An author's textColor is what Mermaid resolved, so it's counted once.
+  const all = [{ key: 'textColor', color: text }, ...authored.filter(({ key }) => key !== 'textColor')];
+  const judge = (surface: string) => {
+    const fails = ({ key, color }: { key: string; color: string }) =>
+      contrast(color, surface) < (LINE_FOREGROUNDS.has(key) ? MIN_LINE_CONTRAST : MIN_SURFACE_CONTRAST);
+    return {
+      surface,
+      authorFails: authored.filter(fails).length,
+      fails: all.filter(fails).length,
+      least: Math.min(...all.map(({ color }) => contrast(color, surface))),
+    };
+  };
+  const own = readsAsColor(resolved.background) ? judge(resolved.background) : undefined;
+  if (own && own.fails === 0) return own.surface;
+  const candidates = [own, judge(light), judge(flatten(variants.dark.bgCode, '#ffffff'))].filter((c) => c !== undefined);
+  return candidates.reduce((best, c) =>
+    c.authorFails < best.authorFails ||
+    (c.authorFails === best.authorFails && (c.fails < best.fails || (c.fails === best.fails && c.least > best.least)))
+      ? c
+      : best
+  ).surface;
+}
+
+/** The colors the author set for things drawn on the surface, groups included. */
+function authorForegrounds(variables: AuthorVariables | undefined): Array<{ key: string; color: string }> {
+  const colors: Array<{ key: string; color: string }> = [];
+  for (const [key, value] of Object.entries(variables ?? {})) {
+    if (typeof value === 'object') {
+      const keys = GROUP_FOREGROUNDS.get(key);
+      for (const [inner, color] of Object.entries(value)) {
+        if (keys?.has(inner) && readsAsColor(color)) colors.push({ key: `${key}.${inner}`, color });
+      }
+    } else if (SURFACE_FOREGROUNDS.has(key) && readsAsColor(value)) {
+      colors.push({ key, color: value });
+    }
+  }
+  return colors;
 }
 
 /** Whether parseRgba reads it, so a contrast taken on it means something. */

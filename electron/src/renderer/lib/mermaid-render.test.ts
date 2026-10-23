@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { themes } from './color-themes';
-import { buildDiagramTheme, SYSTEM_FONT_FAMILY } from './mermaid-theme';
+import { buildDiagramTheme, flatten, SYSTEM_FONT_FAMILY } from './mermaid-theme';
 import { CONTENT_WIDTHS } from './types';
 import {
   applyRootCss,
@@ -177,6 +177,12 @@ describe('renderDiagram', () => {
     expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'graph TD; A-->B', expect.any(HTMLElement));
     expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'forest' }));
     expect(result).toMatchObject({ ok: true, surface: 'white', authored: true });
+  });
+  it('judges the author\'s foreground colors against the theme surface', async () => {
+    mermaid.mermaidAPI.getConfig.mockReturnValue({ themeVariables: { background: '#ffffff', textColor: '#000000', lineColor: '#ffffff' } });
+    const warmLight = buildDiagramTheme(themes.warm.light, undefined, { variants: themes.warm });
+    const result = await renderDiagram('%%{init: {"theme": "neutral", "themeVariables": {"lineColor": "#ffffff"}}}%%\ngraph LR; A-->B', warmLight, 680);
+    expect(result).toMatchObject({ ok: true, surface: flatten(themes.warm.dark.bgCode, '#ffffff') });
   });
   it('applies root CSS to the svg root and keeps Mermaid\'s inline max-width', async () => {
     const result = await renderDiagram('%%{init: {"themeCSS": "& { background-color: #fff }"}}%%\ngraph TD; A-->B', light, 680);

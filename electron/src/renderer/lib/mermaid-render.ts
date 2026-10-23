@@ -289,7 +289,7 @@ async function renderNow(
     mermaid.initialize(config);
     const surface =
       plan.surface.kind === 'theme'
-        ? resolveThemeSurface(mermaid.mermaidAPI.getConfig().themeVariables, theme.variants)
+        ? resolveThemeSurface(mermaid.mermaidAPI.getConfig().themeVariables, theme.variants, plan.surface.variables)
         : plan.surface.color;
     document.body.appendChild(container);
     const draw = async () =>
