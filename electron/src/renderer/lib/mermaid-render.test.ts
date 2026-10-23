@@ -125,6 +125,8 @@ describe('renderDiagram', () => {
     });
     const result = await renderDiagram('graph TD; A-->B', light, 680);
     expect(mermaid.initialize).toHaveBeenCalledWith({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'base', look: 'classic', fontFamily: light.fontFamily, themeVariables: light.variables });
+    // Emdy's fixed keys come after the plan's, so nothing in a plan can replace them.
+    expect(Object.keys(mermaid.initialize.mock.calls[0][0]).slice(-3)).toEqual(['startOnLoad', 'securityLevel', 'suppressErrorRendering']);
     expect(result).toMatchObject({ ok: true, surface: light.background, fontFamily: light.fontFamily, authored: false });
     expect(document.querySelectorAll('body > div').length).toBe(0);
   });

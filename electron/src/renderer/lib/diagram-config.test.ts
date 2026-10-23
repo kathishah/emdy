@@ -36,11 +36,10 @@ it('a themed diagram carries only the author\'s variables, Emdy\'s font as fallb
 it('export paths use the export font as the no-author default', () => {
   expect(planDiagramRender(warmDark, { kind: 'themed', theme: 'forest' }, SYSTEM_FONT_FAMILY).config.fontFamily).toBe(SYSTEM_FONT_FAMILY);
 });
-it('never forwards security keys and keys are stable', () => {
+it('never forwards security keys, and carries no key of its own', () => {
   const a = planDiagramRender(warmDark, { kind: 'themed', theme: 'dark' });
   expect(a.config).not.toHaveProperty('securityLevel');
-  expect(a.key).toBe(planDiagramRender(warmDark, { kind: 'themed', theme: 'dark' }).key);
-  expect(a.key).not.toBe(planDiagramRender(warmDark, { kind: 'themed', theme: 'forest' }).key);
+  expect(a).not.toHaveProperty('key');
 });
 describe('resolveThemeSurface', () => {
   it('uses the theme background when its text reads on it', () => {
@@ -141,7 +140,6 @@ describe('planDiagramRender at the edges', () => {
     const none = planDiagramRender(warmDark, { kind: 'none' }, SYSTEM_FONT_FAMILY);
     expect(none.fontFamily).toBe(SYSTEM_FONT_FAMILY);
     expect(none.config).toMatchObject({ fontFamily: SYSTEM_FONT_FAMILY, themeVariables: { fontFamily: SYSTEM_FONT_FAMILY } });
-    expect(none.key).not.toBe(planDiagramRender(warmDark, { kind: 'none' }).key);
     expect(planDiagramRender(warmDark, { kind: 'themed', theme: 'forest', fontFamily: 'Inter' }, SYSTEM_FONT_FAMILY).fontFamily).toBe('Inter');
   });
 });

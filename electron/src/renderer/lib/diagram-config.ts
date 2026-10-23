@@ -36,9 +36,6 @@ export interface DiagramRenderPlan {
   rootCss?: string;
   /** Whether the fence brought styles of its own. */
   authored: boolean;
-  /** Stable per (theme.key, styles). It leaves out what theme.key covers, so a
-   * cache key needs both. */
-  key: string;
 }
 
 /** The least contrast a theme's text needs on the theme's own background
@@ -56,8 +53,6 @@ export function planDiagramRender(theme: DiagramTheme, styles: DiagramStyles, ex
   const alpha = styles.background === undefined ? 0 : (parseRgba(styles.background)?.a ?? 0);
   const rootCss = styles.rootCss ? { rootCss: styles.rootCss } : {};
   const authored = styles.kind !== 'none';
-  // theme.key covers the palette, its variants and its font.
-  const key = JSON.stringify([defaultFont, styles]);
 
   if (styles.kind === 'themed') {
     // A background with no alpha counts as unset. A translucent one reaches
@@ -81,7 +76,7 @@ export function planDiagramRender(theme: DiagramTheme, styles: DiagramStyles, ex
     if (styles.themeCSS) config.themeCSS = styles.themeCSS;
     const surface: SurfaceRule =
       background !== undefined && alpha === 1 ? { kind: 'fixed', color: background } : { kind: 'theme' };
-    return { config, fontFamily, surface, ...rootCss, authored, key };
+    return { config, fontFamily, surface, ...rootCss, authored };
   }
 
   // Emdy's palette. Over an authored background it is rebuilt from the variant
@@ -101,7 +96,7 @@ export function planDiagramRender(theme: DiagramTheme, styles: DiagramStyles, ex
     themeVariables: withFont(palette.variables, fontFamily, styles.fontSize),
   };
   if (styles.themeCSS) config.themeCSS = styles.themeCSS;
-  return { config, fontFamily, surface: { kind: 'fixed', color: palette.background }, ...rootCss, authored, key };
+  return { config, fontFamily, surface: { kind: 'fixed', color: palette.background }, ...rootCss, authored };
 }
 
 /** The palette in the diagram's font and, when authored, its size. Unchanged,

@@ -268,12 +268,13 @@ async function renderNow(
     // Mermaid's color math throws on some authored theme values; inside the
     // try, that shows as the diagram's error, as a parse error does.
     const config = {
+      ...plan.config,
+      // After the plan, so nothing in it can replace them.
       startOnLoad: false,
       // Emdy opens arbitrary files: no click handlers, sanitized labels.
       // Mermaid also refuses to let a diagram's own directives loosen this.
       securityLevel: 'strict' as const,
       suppressErrorRendering: true,
-      ...plan.config,
     };
     mermaid.initialize(config);
     const surface =
