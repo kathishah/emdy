@@ -22,6 +22,7 @@ import { useFileWatcher } from './hooks/useFileWatcher';
 import { useWindowState } from './hooks/useWindowState';
 import type { FileEntry, NudgeState } from './lib/types';
 import { CONTENT_WIDTHS } from './lib/types';
+import { themes, type ColorTheme } from './lib/color-themes';
 import { perfMark, perfMeasure } from './lib/perf';
 import { parseDesignMd } from './lib/design-md';
 import { parseCssDesignMd } from './lib/css-tokens';
@@ -135,6 +136,17 @@ export function App() {
   const viewTheme = useMemo<ViewTheme>(
     () => ({ colors: display.resolvedColors, appearance: display.resolvedAppearance }),
     [display.resolvedColors, display.resolvedAppearance]
+  );
+  // Both appearances, for diagrams whose own background calls for the other
+  // one. The active appearance is the resolved scale, so Neutral's diagrams keep
+  // the macOS accent; the other keeps the stock accent, which only shows when an
+  // authored background flips a diagram to it.
+  const palette = useMemo<ColorTheme>(
+    () => ({
+      ...(Object.hasOwn(themes, display.colorTheme) ? themes[display.colorTheme] : themes.warm),
+      [display.resolvedAppearance]: display.resolvedColors,
+    }),
+    [display.colorTheme, display.resolvedAppearance, display.resolvedColors]
   );
 
   const closeFind = useCallback(() => {
@@ -800,6 +812,9 @@ export function App() {
               // only show them where a section heading names them.
               designAppendix={designParsed?.source !== 'css'}
               colors={display.resolvedColors}
+              palette={palette}
+              contentWidth={display.contentWidth}
+              zoom={display.zoom}
               filePath={filePath}
               style={markdownStyle}
               contentRef={contentRef}

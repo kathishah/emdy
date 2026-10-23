@@ -8,6 +8,9 @@ import { DIAGRAM_BLOCK_CLASS, DIAGRAM_ERROR_CLASS, DIAGRAM_SOURCE_ATTR } from '.
 interface MermaidBlockProps {
   source: string;
   theme: DiagramTheme;
+  /** The reading column's width in CSS px at zoom 1, which Mermaid lays the
+   * diagram out in. Null until the view has measured it: nothing renders before. */
+  columnWidth: number | null;
   /** The line the fence starts on, which palette picks look for. */
   line?: number;
   /** Shown in place of the diagram when the source doesn't render. */
@@ -18,13 +21,14 @@ type Copied = 'source' | 'image' | null;
 
 const COPIED_FEEDBACK_MS = 2000;
 
-export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProps) {
-  // The render for exactly this source and theme, if it has been drawn before.
-  // Looked up while rendering, so a cached diagram paints on the first frame.
-  const current = getCachedDiagram(source, theme);
-  // The last result shown. While a new render is pending (theme change, or an
-  // edit picked up by live reload) it stays up instead of a placeholder, so
-  // the page doesn't collapse and jump under the reader.
+export function MermaidBlock({ source, theme, columnWidth, line, fallback }: MermaidBlockProps) {
+  // The render for exactly this source, theme and width, if it has been drawn
+  // before. Looked up while rendering, so a cached diagram paints on the first
+  // frame.
+  const current = columnWidth === null ? undefined : getCachedDiagram(source, theme, columnWidth);
+  // The last result shown. While a new render is pending (theme change, a
+  // resized column, or an edit picked up by live reload) it stays up instead
+  // of a placeholder, so the page doesn't collapse and jump under the reader.
   const [latest, setLatest] = useState<DiagramResult | null>(current ?? null);
   if (current && current !== latest) setLatest(current);
   const result = current ?? latest;
@@ -33,9 +37,9 @@ export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProp
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
-    if (getCachedDiagram(source, theme)) return;
+    if (columnWidth === null || getCachedDiagram(source, theme, columnWidth)) return;
     let cancelled = false;
-    renderDiagram(source, theme).then(
+    renderDiagram(source, theme, columnWidth).then(
       (next) => {
         if (!cancelled) setLatest(next);
       },
@@ -46,7 +50,7 @@ export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProp
     return () => {
       cancelled = true;
     };
-  }, [source, theme]);
+  }, [source, theme, columnWidth]);
 
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
@@ -69,13 +73,13 @@ export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProp
       const png = await svgToPng(svg, current.width, current.height, {
         scale: 2,
         padding: 16,
-        background: theme.background,
+        background: current.surface,
       });
       if (await window.electronAPI.writeClipboardImage(png.bytes, png.scale)) showCopied('image');
     } catch (err) {
       console.error('Copying diagram as image failed:', err);
     }
-  }, [current, theme.background, showCopied]);
+  }, [current, showCopied]);
 
   // Diagram links (`click A href "…"`) would try to navigate the window, which
   // the app blocks. Open them in the browser, like Markdown links.
@@ -102,7 +106,9 @@ export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProp
   const blockProps = { className: DIAGRAM_BLOCK_CLASS, [DIAGRAM_SOURCE_ATTR]: source, 'aria-busy': !current, 'data-line': line };
 
   return (
-    <div {...blockProps}>
+    // A diagram that brings its own styles is drawn on its own surface and in
+    // its own font; any other keeps the code-block look from the stylesheet.
+    <div {...blockProps} style={result?.authored ? { background: result.surface } : undefined}>
       <div className="code-block-actions">
         <button className="code-block-copy" onClick={handleCopySource} data-tooltip="Copy code" aria-label="Copy code">
           {copied === 'source' ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
@@ -125,8 +131,12 @@ export function MermaidBlock({ source, theme, line, fallback }: MermaidBlockProp
           key={result.id}
           className="mermaid-diagram"
           // Width in em so the diagram scales with zoom like the text around
-          // it; CSS caps it at the column width.
-          style={result.width > 0 ? { width: `${result.width / DIAGRAM_FONT_SIZE}em` } : undefined}
+          // it; CSS caps it at the column width. The font is the one Mermaid
+          // measured the labels in.
+          style={{
+            ...(result.width > 0 ? { width: `${result.width / DIAGRAM_FONT_SIZE}em` } : {}),
+            ...(result.authored ? { fontFamily: result.fontFamily } : {}),
+          }}
           onClick={handleDiagramClick}
           dangerouslySetInnerHTML={{ __html: result.svg }}
         />

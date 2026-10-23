@@ -5,7 +5,8 @@ import remarkGfm from 'remark-gfm';
 import { SyntaxHighlighter } from '../lib/prism-languages';
 import { buildPrismTheme } from '../lib/prism-theme';
 import { FULL_CODE_ATTR } from '../lib/code-export';
-import type { ColorScale } from '../lib/color-themes';
+import type { ColorScale, ColorTheme } from '../lib/color-themes';
+import { CONTENT_WIDTHS, type ContentWidth } from '../lib/types';
 import { findMatches, clearMatches } from '../lib/find-walker';
 import { findScrollParent } from '../lib/find-scroller';
 import { buildInjectionMap, TOKEN_CATEGORIES, type DesignTokens, type TokenCategory } from '../lib/design-md';
@@ -67,6 +68,12 @@ export interface MarkdownViewHandle {
 interface MarkdownViewProps {
   content: string;
   colors: ColorScale;
+  /** Both appearances of the color theme, for a diagram whose own background
+   * calls for the other one. Defaults to `colors` for both. */
+  palette?: ColorTheme;
+  /** The reading column's setting and the zoom, which decide the width diagrams are laid out in. */
+  contentWidth?: ContentWidth;
+  zoom?: number;
   filePath?: string | null;
   style?: React.CSSProperties;
   contentRef?: React.RefObject<HTMLDivElement | null>;
@@ -79,6 +86,22 @@ interface MarkdownViewProps {
 
 const MAX_MATCHES = 1000;
 const LANGUAGE_PATTERN = /language-(\w+)/;
+
+// How long the column must keep its width before diagrams are laid out again,
+// so dragging a window edge doesn't redraw them on every frame.
+const COLUMN_WIDTH_SETTLE_MS = 200;
+
+/** The article's content width in CSS px at zoom 1, which Mermaid lays diagrams
+ * out in. The setting's width when it measures nothing (jsdom, a hidden window). */
+function measureColumnWidth(article: HTMLElement | null, contentWidth: ContentWidth, zoom: number): number {
+  if (article) {
+    const style = getComputedStyle(article);
+    const box = article.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+    const width = box / zoom;
+    if (box > 0 && Number.isFinite(width)) return Math.max(1, Math.round(width));
+  }
+  return CONTENT_WIDTHS[contentWidth];
+}
 
 // Structural slice of a hast node, enough to read a fenced block's language and text.
 interface HastNode {
@@ -112,6 +135,7 @@ function sourceLine(node: HastNode | undefined): number | undefined {
 interface FenceContextValue {
   codeTheme: Record<string, React.CSSProperties>;
   diagramTheme: DiagramTheme;
+  columnWidth: number | null;
   filePath?: string | null;
 }
 
@@ -131,6 +155,7 @@ function Pre({ node, children, ...props }: React.ComponentProps<'pre'> & ExtraPr
       key={fence.filePath ?? ''}
       source={source}
       theme={fence.diagramTheme}
+      columnWidth={fence.columnWidth}
       line={sourceLine(node?.children.find((child) => child.type === 'element'))}
       fallback={
         <pre {...props}>
@@ -145,12 +170,31 @@ function Pre({ node, children, ...props }: React.ComponentProps<'pre'> & ExtraPr
 
 export const MarkdownView = React.memo(
   React.forwardRef<MarkdownViewHandle, MarkdownViewProps>(function MarkdownView(
-    { content, colors, filePath, style, contentRef, highlight, onMatchesChanged, designTokens, designAppendix = true },
+    {
+      content,
+      colors,
+      palette,
+      contentWidth = 'default',
+      zoom = 1,
+      filePath,
+      style,
+      contentRef,
+      highlight,
+      onMatchesChanged,
+      designTokens,
+      designAppendix = true,
+    },
     ref
   ) {
     const codeTheme = useMemo(() => buildPrismTheme(colors), [colors]);
-    const diagramTheme = useMemo(() => buildDiagramTheme(colors), [colors]);
-    const fence = useMemo(() => ({ codeTheme, diagramTheme, filePath }), [codeTheme, diagramTheme, filePath]);
+    const diagramTheme = useMemo(() => buildDiagramTheme(colors, undefined, { variants: palette }), [colors, palette]);
+    // Null until the layout effect below measures the column, before the first
+    // paint, so no diagram is laid out at a width it would only throw away.
+    const [columnWidth, setColumnWidth] = useState<number | null>(null);
+    const fence = useMemo(
+      () => ({ codeTheme, diagramTheme, columnWidth, filePath }),
+      [codeTheme, diagramTheme, columnWidth, filePath]
+    );
     const body = useMemo(() => stripFrontMatter(content), [content]);
     // Search reports file line numbers; the view has dropped the front matter.
     const lineOffset = useMemo(() => countLines(content) - countLines(body), [content, body]);
@@ -288,6 +332,31 @@ export const MarkdownView = React.memo(
       shownKeyRef.current = docKey;
     }
     const onMatchesChangedRef = useRef(onMatchesChanged);
+
+    // A change of setting or zoom lays diagrams out again at once. A resize (the
+    // window, the sidebar) waits until it settles, and each diagram keeps its
+    // last render meanwhile. A report of the same width (the height changed as
+    // a diagram or an image landed) is passed over.
+    useLayoutEffect(() => {
+      const article = bodyRef.current;
+      const measure = () => setColumnWidth(measureColumnWidth(article, contentWidth, zoom));
+      measure();
+      if (!article || typeof ResizeObserver === 'undefined') return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let lastWidth: number | undefined;
+      const observer = new ResizeObserver((entries) => {
+        const width = entries[entries.length - 1]?.contentRect.width;
+        if (width === lastWidth) return;
+        lastWidth = width;
+        clearTimeout(timer);
+        timer = setTimeout(measure, COLUMN_WIDTH_SETTLE_MS);
+      });
+      observer.observe(article);
+      return () => {
+        observer.disconnect();
+        clearTimeout(timer);
+      };
+    }, [contentWidth, zoom]);
 
     useEffect(() => {
       onMatchesChangedRef.current = onMatchesChanged;

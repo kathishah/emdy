@@ -1544,6 +1544,9 @@ input:focus:not(:focus-visible),
 .mermaid-diagram {
   max-width: 100%;
   margin: 0 auto;
+  /* DIAGRAM_FONT_FAMILY in lib/mermaid-theme.ts, the font Mermaid measures
+     labels in; an authored diagram sets its own inline. */
+  font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   /* Mermaid measures labels in a scratch node on <body>. Match that context so
      text styles inherited from .markdown-body can't resize labels after layout. */
   line-height: 1.5;
