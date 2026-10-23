@@ -498,7 +498,7 @@ describe('flattenColor', () => {
 
   it('returns null for an unparseable color', () => {
     expect(flattenColor('oklch(0.7 0.1 200)')).toBeNull();
-    expect(flattenColor('rebeccapurple')).toBeNull();
+    expect(flattenColor('whiet')).toBeNull();
   });
 });
 
@@ -571,8 +571,8 @@ describe('flattenColor — canvas sentinel + pixel readback', () => {
 });
 
 // The regex fallback runs only in canvas-less environments (jsdom here). In
-// production Chromium's canvas handles hsl/oklch/named uniformly; the fallback
-// only needs to cover the sRGB rgb()/rgba() forms robustly.
+// production Chromium's canvas handles every form uniformly; the fallback
+// covers hex, rgb(), hsl() and the named colors.
 describe('flattenColor — regex fallback (no canvas)', () => {
   it('parses percent channels (rgb 50% → 128)', () => {
     expect(flattenColor('rgb(50%, 50%, 50%)')).toBe('#808080');
@@ -600,8 +600,9 @@ describe('flattenColor — regex fallback (no canvas)', () => {
     expect(flattenColor('rgba(200, 100, 50, 2)')).toBe('#c86432');
   });
 
-  it('still returns null for hsl/named forms (canvas handles those in production)', () => {
-    expect(flattenColor('hsl(200 50% 50%)')).toBeNull();
-    expect(flattenColor('rebeccapurple')).toBeNull();
+  it('reads hsl and named forms too', () => {
+    // hsl(200 50% 50%) is 63.75 / 148.75 / 191.25, rounded to 64 / 149 / 191.
+    expect(flattenColor('hsl(200 50% 50%)')).toBe('#4095bf');
+    expect(flattenColor('rebeccapurple')).toBe('#663399');
   });
 });

@@ -11,7 +11,7 @@ describe('liftDiagramStyles', () => {
     const src = `%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif"}, "themeCSS": "& { background-color: #FFFFFF; }"}}%%\n${GANTT}`;
     const out = liftDiagramStyles(src);
     expect(out.source).toBe(GANTT);
-    expect(out.styles).toEqual({ kind: 'themed', theme: 'base', fontFamily: 'Arial, Helvetica, sans-serif', background: '#FFFFFF', rootCss: 'background-color: #FFFFFF' });
+    expect(out.styles).toEqual({ kind: 'themed', theme: 'base', fontFamily: 'Arial, Helvetica, sans-serif', background: '#ffffff', rootCss: 'background-color: #FFFFFF' });
   });
   it('a font alone is partial and keeps hyphenated families', () => {
     const out = liftDiagramStyles(`%%{init: {'fontFamily': 'Courier New, -apple-system, monospace'}}%%\n${GANTT}`);
@@ -50,24 +50,24 @@ describe('liftDiagramStyles', () => {
   });
   it('drops invalid values silently and does not lift them', () => {
     const out = liftDiagramStyles(`%%{init: {"theme": "midnight", "look": "sketchy", "fontFamily": "x; } body { color: red", "themeVariables": {"primaryColor": "url(x)", "lineColor": "#abc"}}}%%\ngraph TD; A-->B`);
-    expect(out.styles).toEqual({ kind: 'themed', themeVariables: { lineColor: '#abc' } });
+    expect(out.styles).toEqual({ kind: 'themed', themeVariables: { lineColor: '#aabbcc' } });
   });
   it('splits themeCSS into root declarations and ordinary rules, and drops dangerous CSS whole', () => {
     const out = liftDiagramStyles(`%%{init: {"themeCSS": "background: #fff; .node rect { fill: #eee } & { color: #111 }"}}%%\ngraph TD; A-->B`);
-    expect(out.styles).toEqual({ kind: 'partial', background: '#fff', rootCss: 'background: #fff; color: #111', themeCSS: '.node rect { fill: #eee }' });
+    expect(out.styles).toEqual({ kind: 'partial', background: '#ffffff', rootCss: 'background: #fff; color: #111', themeCSS: '.node rect { fill: #eee }' });
     expect(liftDiagramStyles(`%%{init: {"themeCSS": "@import url(x); text { fill: red }"}}%%\ngraph TD; A-->B`).styles).toEqual({ kind: 'none' });
   });
   it('an explicit themeVariables.background beats one from themeCSS, whose background declaration is then dropped', () => {
     const out = liftDiagramStyles(`%%{init: {"themeVariables": {"background": "#222"}, "themeCSS": "& { background: #fff; color: #111 }"}}%%\ngraph TD; A-->B`);
-    expect(out.styles).toEqual({ kind: 'partial', background: '#222', rootCss: 'color: #111' });
+    expect(out.styles).toEqual({ kind: 'partial', background: '#222222', rootCss: 'color: #111' });
   });
 });
 
 describe('validators', () => {
   it.each(['Arial, Helvetica, sans-serif', "'Courier New', monospace", '"IBM Plex Sans", -apple-system', 'system-ui'])('accepts font list %s', (v) => expect(isFontList(v)).toBe(true));
   it.each(['x; } body {', 'url(a)', 'Arial <b>', '', 42])('rejects font list %s', (v) => expect(isFontList(v)).toBe(false));
-  it.each(['#fff', '#FFFFFF', '#ffffff80', 'rgb(1, 2, 3)', 'rgba(1,2,3,0.5)', 'hsl(210 50% 50%)', 'white', 'transparent'])('accepts color %s', (v) => expect(isColor(v)).toBe(true));
-  it.each(['#ggg', 'var(--x)', 'url(x)', 'red;', 'rgb(1,2,3) }'])('rejects color %s', (v) => expect(isColor(v)).toBe(false));
+  it.each(['#fff', '#FFFFFF', '#ffffff80', 'rgb(1, 2, 3)', 'rgba(1,2,3,0.5)', 'hsl(210 50% 50%)', 'white', 'transparent', 'rgb(0 0 0 / 50%)', 'hsl(240 100% 50% / 0.5)'])('accepts color %s', (v) => expect(isColor(v)).toBe(true));
+  it.each(['#ggg', 'var(--x)', 'url(x)', 'red;', 'rgb(1,2,3) }', 'none', 'inherit', 'whiet', 'rgba(1,2,3,0.5x)', 'rgb(10;}a{b:c 20 30)', 'rgb(0 0 0 / 50%;}'])('rejects color %s', (v) => expect(isColor(v)).toBe(false));
   it.each(['14px', '1.2em', '110%', '12pt'])('accepts length %s', (v) => expect(isCssLength(v)).toBe(true));
   it.each(['14', 'px', '1em;', 'calc(1px)'])('rejects length %s', (v) => expect(isCssLength(v)).toBe(false));
   it('isSafeValue is Mermaid\'s allowlist plus quote and hyphen, minus semicolon, and passes booleans and numbers', () => {
@@ -123,7 +123,44 @@ describe('liftDiagramStyles at the edges', () => {
   });
   it('reads a root background marked !important, and through comments', () => {
     const out = liftDiagramStyles('%%{init: {"themeCSS": "/* white */ & { background-color: #fff !important /* } */ }"}}%%\ngraph TD; A-->B');
-    expect(out.styles).toEqual({ kind: 'partial', background: '#fff', rootCss: 'background-color: #fff !important' });
+    expect(out.styles).toEqual({ kind: 'partial', background: '#ffffff', rootCss: 'background-color: #fff !important' });
+  });
+  it('lifts every color in one form, and drops one with characters after it', () => {
+    const variables = { background: 'WHITE', primaryColor: 'hsl(0 100% 50%)', lineColor: 'rgba(1,2,3,0.5)', nodeBorder: 'transparent', xyChart: { titleColor: 'red' } };
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": ${JSON.stringify(variables)}}}%%\ngraph TD; A-->B`).styles).toEqual({
+      kind: 'themed',
+      background: '#ffffff',
+      themeVariables: { primaryColor: '#ff0000', lineColor: 'rgba(1, 2, 3, 0.5)', nodeBorder: 'rgba(0, 0, 0, 0)', xyChart: { titleColor: '#ff0000' } },
+    });
+    expect(liftDiagramStyles('%%{init: {"themeVariables": {"background": "hsla(240,100%,50%,0.5x)"}}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'none' });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { background: rgba(255,255,255,0.05) }"}}%%\ngraph TD; A-->B').styles).toEqual({
+      kind: 'partial',
+      background: 'rgba(255, 255, 255, 0.05)',
+      rootCss: 'background: rgba(255,255,255,0.05)',
+    });
+  });
+  it('lifts a slash alpha in rgba() form, from the variables and from the root CSS', () => {
+    const variables = { background: 'rgb(0 0 0 / 50%)', primaryColor: 'hsl(240 100% 50% / 0.5)' };
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": ${JSON.stringify(variables)}}}%%\ngraph TD; A-->B`).styles).toEqual({
+      kind: 'themed',
+      background: 'rgba(0, 0, 0, 0.5)',
+      themeVariables: { primaryColor: 'rgba(0, 0, 255, 0.5)' },
+    });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { background: hsl(240 100% 50% / 0.5) }"}}%%\ngraph TD; A-->B').styles).toEqual({
+      kind: 'partial',
+      background: 'rgba(0, 0, 255, 0.5)',
+      rootCss: 'background: hsl(240 100% 50% / 0.5)',
+    });
+  });
+  it('never reads a font family as a color, even one named like a color', () => {
+    const variables = { xyChart: { fontFamily: 'Tan', titleColor: 'tan' } };
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": ${JSON.stringify(variables)}}}%%\ngraph TD; A-->B`).styles.themeVariables).toEqual({
+      xyChart: { fontFamily: 'Tan', titleColor: '#d2b48c' },
+    });
+  });
+  it('drops a background that is no color, from the variables and from the root CSS', () => {
+    expect(liftDiagramStyles('%%{init: {"themeVariables": {"background": "none"}}}%%\ngraph TD; A-->B')).toEqual({ source: 'graph TD; A-->B', styles: { kind: 'none' } });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { background: none; color: #111 }"}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'partial', rootCss: 'background: none; color: #111' });
   });
   it('keeps strings, parentheses, at-rules and an & rule holding a rule in the CSS for Mermaid', () => {
     const css = '@media print { .a:not(.b) { fill: rgb(1, 2, 3) } } text { font-family: "Courier New", monospace } & { .x { fill: blue } }';
@@ -140,7 +177,7 @@ describe('liftDiagramStyles at the edges', () => {
     expect(liftDiagramStyles(`%%{init: {"themeCSS": ${JSON.stringify(css)}}}%%\n${GANTT}`)).toEqual({ source: GANTT, styles: { kind: 'partial', themeCSS: css } });
   });
   it('keeps only presentational properties for the SVG root', () => {
-    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { position: fixed; background: #fff }"}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'partial', background: '#fff', rootCss: 'background: #fff' });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { position: fixed; background: #fff }"}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'partial', background: '#ffffff', rootCss: 'background: #fff' });
     const out = liftDiagramStyles('%%{init: {"themeCSS": "z-index: 9; & { position: fixed; transform: scale(9); width: 100vw; height: 100vh }"}}%%\ngraph TD; A-->B');
     expect(out).toEqual({ source: 'graph TD; A-->B', styles: { kind: 'none' } });
   });
@@ -153,12 +190,12 @@ describe('liftDiagramStyles at the edges', () => {
     const out = liftDiagramStyles(`%%{init: {"themeVariables": ${JSON.stringify(variables)}}}%%\ngraph TD; A-->B`);
     expect(out.styles).toEqual({
       kind: 'themed',
-      themeVariables: { xyChart: { backgroundColor: '#000', plotColorPalette: '#f00, #0f0' }, radar: { axisLabelFontSize: 14, curveOpacity: 0.5 } },
+      themeVariables: { xyChart: { backgroundColor: '#000000', plotColorPalette: '#f00, #0f0' }, radar: { axisLabelFontSize: 14, curveOpacity: 0.5 } },
     });
   });
   it('merges a variable group across blocks, the later block winning', () => {
     const out = liftDiagramStyles('%%{init: {"themeVariables": {"xyChart": {"titleColor": "#111", "backgroundColor": "#000"}}}}%%\n%%{init: {"themeVariables": {"xyChart": {"titleColor": "#222"}}}}%%\ngraph TD; A-->B');
-    expect(out.styles.themeVariables).toEqual({ xyChart: { titleColor: '#222', backgroundColor: '#000' } });
+    expect(out.styles.themeVariables).toEqual({ xyChart: { titleColor: '#222222', backgroundColor: '#000000' } });
   });
   it('lifts a font size given as a number as px, as Mermaid\'s own config writes it', () => {
     expect(liftDiagramStyles(`%%{init: {"fontSize": 14}}%%\n${GANTT}`)).toEqual({ source: GANTT, styles: { kind: 'partial', fontSize: '14px' } });

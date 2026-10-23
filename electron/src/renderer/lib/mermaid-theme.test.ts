@@ -37,7 +37,7 @@ describe('flatten', () => {
   });
 
   it('falls back to the backdrop for colors it cannot parse', () => {
-    expect(flatten('hsl(10 20% 30%)', '#123456')).toBe('#123456');
+    expect(flatten('oklch(60% 0.1 30)', '#123456')).toBe('#123456');
   });
 });
 
@@ -102,5 +102,22 @@ describe('buildDiagramTheme', () => {
     expect(theme.variables.primaryColor).toBe('#ffffff');
     expect(theme.variables.primaryTextColor).toBe('#2c2c2c');
     expect(theme.fontFamily).toBe(SYSTEM_FONT_FAMILY);
+  });
+
+  it('blends over a given surface and reports the variants', () => {
+    const t = buildDiagramTheme(themes.warm.dark, undefined, { surface: '#ffffff', variants: themes.warm });
+    expect(t.background).toBe('#ffffff');
+    expect(t.variants).toBe(themes.warm);
+    expect(t.key).not.toBe(buildDiagramTheme(themes.warm.dark).key);
+  });
+
+  it('defaults variants to the scale itself', () => {
+    expect(buildDiagramTheme(themes.cool.light).variants).toEqual({ light: themes.cool.light, dark: themes.cool.light });
+  });
+
+  it('keys the variants too, since a render plan can draw on either', () => {
+    const key = buildDiagramTheme(themes.warm.dark, undefined, { variants: themes.warm }).key;
+    expect(buildDiagramTheme(themes.warm.dark, undefined, { variants: { ...themes.warm } }).key).toBe(key);
+    expect(buildDiagramTheme(themes.warm.dark).key).not.toBe(key);
   });
 });

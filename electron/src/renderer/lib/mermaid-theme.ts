@@ -26,13 +26,20 @@ export const DIAGRAM_FONT_SIZE = 16;
 
 export type ThemeVariableValue = string | boolean | Record<string, string | number>;
 
+/** Surfaces darker than this get Mermaid's darkMode, and a diagram that brings
+ * its own surface gets the palette's dark variant. */
+export const DARK_SURFACE_LUMINANCE = 0.2;
+
 export interface DiagramTheme {
   /** Stable identity for caching: equal inputs produce equal keys. */
   key: string;
-  /** Opaque surface the diagram is drawn on (the code-block background). */
+  /** Opaque surface the diagram is drawn on (the code-block background, unless
+   * another surface was given). */
   background: string;
   fontFamily: string;
   variables: Record<string, ThemeVariableValue>;
+  /** Both appearances of the color theme the palette came from, for diagrams that bring their own surface. */
+  variants: { light: ColorScale; dark: ColorScale };
 }
 
 /** Composite a (possibly translucent) color over an opaque backdrop, as hex.
@@ -54,7 +61,8 @@ export function mix(a: string, b: string, amount: number): string {
   return toHex(m(x.r, y.r), m(x.g, y.g), m(x.b, y.b));
 }
 
-function luminance(color: string): number {
+/** Relative luminance, 0 (black) to 1 (white). Colors parseRgba can't read count as white. */
+export function luminance(color: string): number {
   const c = parseRgba(color);
   if (!c) return 1;
   const lin = (v: number) => {
@@ -95,9 +103,15 @@ function seriesColors(c: ColorScale, backdrop: string): string[] {
 
 const SERIES_SLOTS = 12;
 
-export function buildDiagramTheme(c: ColorScale, fontFamily: string = DIAGRAM_FONT_FAMILY): DiagramTheme {
-  const background = flatten(c.bgCode, '#ffffff');
-  const dark = luminance(background) < 0.2;
+/** `surface` replaces the code-block background as the opaque surface the
+ * palette is blended over. `variants` defaults to the scale itself. */
+export function buildDiagramTheme(
+  c: ColorScale,
+  fontFamily: string = DIAGRAM_FONT_FAMILY,
+  options: { variants?: { light: ColorScale; dark: ColorScale }; surface?: string } = {}
+): DiagramTheme {
+  const background = flatten(options.surface ?? c.bgCode, '#ffffff');
+  const dark = luminance(background) < DARK_SURFACE_LUMINANCE;
   const over = (color: string) => flatten(color, background);
 
   // Light themes: white cards on the code surface, clusters a step darker.
@@ -302,5 +316,9 @@ export function buildDiagramTheme(c: ColorScale, fontFamily: string = DIAGRAM_FO
     }
   }
 
-  return { key: JSON.stringify([fontFamily, variables]), background, fontFamily, variables };
+  const variants = options.variants ?? { light: c, dark: c };
+  // The variants are in the key as well: a render plan can rebuild the palette
+  // from either of them, or fall back to their code surfaces.
+  const key = JSON.stringify([fontFamily, background, variables, variants.light, variants.dark]);
+  return { key, background, fontFamily, variables, variants };
 }

@@ -1,4 +1,5 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { normalizeColor, parseRgba } from './color';
 
 // A Mermaid fence can carry its own styles in `%%{init: …}%%` blocks and in
 // front matter. Mermaid reads those through its directive sanitizer, which
@@ -15,9 +16,11 @@ export interface DiagramStyles {
   look?: string;
   fontFamily?: string;
   fontSize?: string;
-  /** themeVariables.background, else a background or background-color from the root CSS. */
+  /** themeVariables.background, else a background or background-color from the
+   * root CSS, written as normalizeColor writes it. */
   background?: string;
-  /** The author's other theme variables, with Mermaid's groups of them (xyChart, radar) one level deep. */
+  /** The author's other theme variables, with Mermaid's groups of them (xyChart,
+   * radar) one level deep. A color among them is written as normalizeColor writes it. */
   themeVariables?: Record<string, ThemeVariable | Record<string, ThemeVariable>>;
   /** themeCSS's ordinary rules, for Mermaid. */
   themeCSS?: string;
@@ -62,11 +65,10 @@ const SAFE_VALUE = /^[\w\s"'#%(),.-]+$/;
 // One family in a font list: quoted, or words of letters, digits and hyphens.
 const FONT_FAMILY = /^(?:"[^"]+"|'[^']+'|[A-Za-z0-9-]+(?: +[A-Za-z0-9-]+)*)$/;
 const CSS_LENGTH = /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|pc|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|%)$/i;
-const HEX_COLOR = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
-const FUNCTION_COLOR = /^(?:rgba?|hsla?)\([\w\s.,%/+-]*\)$/i;
-// Any word passes as a named color: a wrong name is the author's to fix, and
-// Mermaid reports it as before.
-const NAMED_COLOR = /^[a-z]{3,20}$/i;
+// The characters a color is written with, the slash before an alpha among
+// them. A color is lifted in normalizeColor's form, so none of this text
+// reaches Mermaid as written.
+const COLOR_CHARS = /^[\w\s#%(),./+-]+$/;
 
 // CSS that loads something or runs script.
 const LOADS = /url\(|image-set\(|expression\(/i;
@@ -135,9 +137,18 @@ export function isCssLength(value: unknown): value is string {
   return typeof value === 'string' && CSS_LENGTH.test(value);
 }
 
-/** Hex, rgb()/rgba()/hsl()/hsla(), or a named color. */
+/** A color parseRgba reads (hex, rgb(), hsl(), a named color or transparent),
+ * written with the characters a color uses. The diagram code judges colors with
+ * parseRgba too, so a word that isn't one (`none`, `inherit`, a typo) is
+ * dropped here rather than reaching a render. */
 export function isColor(value: unknown): value is string {
-  return typeof value === 'string' && (HEX_COLOR.test(value) || FUNCTION_COLOR.test(value) || NAMED_COLOR.test(value));
+  return typeof value === 'string' && COLOR_CHARS.test(value) && parseRgba(value) !== null;
+}
+
+/** A color as it's lifted: in normalizeColor's one form, so only what parseRgba
+ * read reaches Mermaid, never the text the author wrote around it. */
+function liftedColor(value: unknown): string | undefined {
+  return isColor(value) ? normalizeColor(value) ?? undefined : undefined;
 }
 
 /** A string within the allowlist, a boolean or a finite number. */
@@ -153,12 +164,21 @@ function isPixelSize(value: unknown): value is number {
 }
 
 /** Whether a theme variable holds a font list, CSS length or color where its
- * name says so, and otherwise a value within the allowlist that loads nothing. */
+ * name says so, and otherwise a color or a value within the allowlist that
+ * loads nothing. A color is judged on its own terms, since a slash alpha is
+ * outside the allowlist. */
 function isValidVariable(name: string, value: unknown): value is ThemeVariable {
   if (name === 'fontFamily') return isFontList(value);
   if (name === 'fontSize') return isCssLength(value) || isPixelSize(value);
   if (name === 'background') return isColor(value);
-  return isSafeValue(value) && !(typeof value === 'string' && LOADS.test(value));
+  return isColor(value) || (isSafeValue(value) && !(typeof value === 'string' && LOADS.test(value)));
+}
+
+/** A valid variable's value as it's lifted: a color in normalizeColor's form,
+ * anything else as written. A font family is never read as a color, so a font
+ * named like one (`Tan`) stays a font. */
+function liftedValue(name: string, value: ThemeVariable): ThemeVariable {
+  return name === 'fontFamily' ? value : liftedColor(value) ?? value;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -270,11 +290,12 @@ function liftKey(key: string, value: unknown, found: Found): void {
         if (name === 'fontFamily' || name === 'fontSize') {
           liftKey(name, variable, found);
         } else if (name === 'background') {
-          if (isColor(variable)) found.background = variable;
+          const color = liftedColor(variable);
+          if (color) found.background = color;
         } else if (isPlainObject(variable)) {
           liftGroup(name, variable, found);
         } else if (isValidVariable(name, variable)) {
-          found.variables[name] = variable;
+          found.variables[name] = liftedValue(name, variable);
         }
       }
       break;
@@ -293,7 +314,7 @@ function liftKey(key: string, value: unknown, found: Found): void {
 function liftGroup(name: string, group: Record<string, unknown>, found: Found): void {
   const valid: Record<string, ThemeVariable> = {};
   for (const [key, value] of Object.entries(group)) {
-    if (!UNSAFE_KEY.test(key) && isValidVariable(key, value)) valid[key] = value;
+    if (!UNSAFE_KEY.test(key) && isValidVariable(key, value)) valid[key] = liftedValue(key, value);
   }
   if (!Object.keys(valid).length) return;
   const previous = found.variables[name];
@@ -395,8 +416,8 @@ function stylesOf(found: Found): DiagramStyles {
     root = root.filter((declaration) => backgroundOf(declaration) === undefined);
   } else {
     for (const declaration of root) {
-      const value = backgroundOf(declaration);
-      if (isColor(value)) background = value;
+      const color = liftedColor(backgroundOf(declaration));
+      if (color) background = color;
     }
   }
   const variables = Object.keys(found.variables).length ? found.variables : undefined;
