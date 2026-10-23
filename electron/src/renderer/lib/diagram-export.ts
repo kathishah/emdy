@@ -6,11 +6,13 @@
 // `* { height: auto !important }` collapses SVG shapes. So every diagram is
 // rendered again with the neutral print palette and system fonts, then swapped
 // in as an image — vector SVG for print and PDF, PNG for the clipboard, since
-// RTF converters drop SVG entirely.
+// RTF converters drop SVG entirely. A diagram's own styles still apply: its
+// theme, font and surface come through as they do in the app.
 
 import { errorMessage, getCachedDiagram, hasSize, renderDiagram, type DiagramResult } from './mermaid-render';
 import { buildDiagramTheme, SYSTEM_FONT_FAMILY, type DiagramTheme } from './mermaid-theme';
-import { PRINT_PALETTE } from './print-palette';
+import { PRINT_PALETTE, PRINT_VARIANTS } from './print-palette';
+import { CONTENT_WIDTHS } from './types';
 import { parseSvg, standaloneSvg, svgDataUrl, svgToPng, toBase64 } from './diagram-image';
 import { DIAGRAM_BLOCK_CLASS, DIAGRAM_ERROR_CLASS, DIAGRAM_SOURCE_ATTR } from '../../shared/diagram-markup';
 
@@ -24,10 +26,16 @@ const COPY_PADDING = 8;
 /** Device pixels per CSS pixel for pasted images. */
 const COPY_SCALE = 2;
 
+/** Exports render at the default reading column, whatever the window's width
+ * setting, so a Gantt chart fits the printed page the same way every time. */
+export const EXPORT_COLUMN_WIDTH = CONTENT_WIDTHS.default;
+
 let exportTheme: DiagramTheme | null = null;
 
 export function getExportDiagramTheme(): DiagramTheme {
-  if (!exportTheme) exportTheme = buildDiagramTheme(PRINT_PALETTE, SYSTEM_FONT_FAMILY);
+  if (!exportTheme) {
+    exportTheme = buildDiagramTheme(PRINT_PALETTE, SYSTEM_FONT_FAMILY, { variants: PRINT_VARIANTS });
+  }
   return exportTheme;
 }
 
@@ -45,17 +53,23 @@ function diagramSources(root: ParentNode): string[] {
 export function exportNeedsRendering(root: ParentNode | null): boolean {
   if (!root) return false;
   const theme = getExportDiagramTheme();
-  return diagramSources(root).some((source) => !getCachedDiagram(source, theme));
+  return diagramSources(root).some(
+    (source) => !getCachedDiagram(source, theme, EXPORT_COLUMN_WIDTH, SYSTEM_FONT_FAMILY)
+  );
 }
 
 /** Render every diagram under `root` with the print theme, keyed by source.
+ * The system font stands in only for diagrams that don't name one.
  * Resolves straight away, without loading Mermaid, when there are none. */
 export async function renderExportDiagrams(root: ParentNode | null): Promise<Map<string, DiagramResult>> {
   const results = new Map<string, DiagramResult>();
   if (!root) return results;
   for (const source of diagramSources(root)) {
     try {
-      results.set(source, await renderDiagram(source, getExportDiagramTheme()));
+      results.set(
+        source,
+        await renderDiagram(source, getExportDiagramTheme(), EXPORT_COLUMN_WIDTH, SYSTEM_FONT_FAMILY)
+      );
     } catch (err) {
       results.set(source, { ok: false, error: errorMessage(err) });
     }
@@ -83,13 +97,14 @@ export async function renderCopyImages(root: ParentNode | null): Promise<Map<str
       const width = result.width + COPY_PADDING * 2;
       const height = result.height + COPY_PADDING * 2;
       const fit = Math.min(1, COPY_MAX_WIDTH / width);
-      // Drawn on the print surface: the render's label chips and chart panels
-      // carry that color, so any other backdrop shows them as gray patches.
-      // Sized for the pasted width, not the diagram's natural one.
+      // Drawn on the render's surface (the print surface unless the author
+      // set one): its label chips and chart panels carry that color, so any
+      // other backdrop shows them as patches. Sized for the pasted width, not
+      // the diagram's natural one.
       const png = await svgToPng(result.svg, result.width, result.height, {
         scale: COPY_SCALE * fit,
         padding: COPY_PADDING,
-        background: getExportDiagramTheme().background,
+        background: result.surface,
       });
       images.set(source, {
         src: `data:image/png;base64,${toBase64(png.bytes)}`,
@@ -130,7 +145,9 @@ function removeErrorNotes(root: HTMLElement): void {
 }
 
 /** Print and PDF: replace each diagram block's contents with a self-contained
- * SVG image. A diagram without a usable render falls back to its source. */
+ * SVG image. A diagram without a usable render falls back to its source. An
+ * authored diagram's block takes its surface; the rest keep the print
+ * stylesheet's. */
 export function inlineDiagramsForPrint(root: HTMLElement, diagrams: Map<string, DiagramResult>): void {
   const doc = root.ownerDocument;
   removeErrorNotes(root);
@@ -148,6 +165,7 @@ export function inlineDiagramsForPrint(root: HTMLElement, diagrams: Map<string, 
     img.height = Math.round(result.height);
     img.alt = diagramAlt(result.svg);
     block.removeAttribute(DIAGRAM_SOURCE_ATTR);
+    if (result.authored) block.style.background = result.surface;
     block.replaceChildren(img);
   });
 }

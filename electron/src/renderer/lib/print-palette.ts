@@ -28,3 +28,12 @@ export const PRINT_PALETTE: ColorScale = {
   codeComment: '#6A6A6A',
   error: '#C0392B',
 };
+
+// The two palettes a diagram's authored theme can be drawn from: light, or for
+// a dark authored background, neutral's dark variant. Exports don't follow the
+// reader's color theme, and this module can't see it, so the dark side is
+// neutral's rather than the active theme's.
+export const PRINT_VARIANTS: { light: ColorScale; dark: ColorScale } = {
+  light: PRINT_PALETTE,
+  dark: neutral.dark,
+};

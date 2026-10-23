@@ -3,6 +3,7 @@ import type { DiagramResult } from './mermaid-render';
 import {
   DIAGRAM_SOURCE_ATTR,
   diagramAlt,
+  EXPORT_COLUMN_WIDTH,
   exportNeedsRendering,
   getExportDiagramTheme,
   inlineDiagramsForCopy,
@@ -13,6 +14,9 @@ import {
 } from './diagram-export';
 import { standaloneSvg } from './diagram-image';
 import { SYSTEM_FONT_FAMILY } from './mermaid-theme';
+import { PRINT_PALETTE } from './print-palette';
+import { neutral } from './color-themes';
+import { CONTENT_WIDTHS } from './types';
 
 const render = vi.hoisted(() => ({ renderDiagram: vi.fn(), getCachedDiagram: vi.fn() }));
 vi.mock('./mermaid-render', async (importOriginal) => ({
@@ -90,7 +94,12 @@ describe('renderExportDiagrams', () => {
   it('renders each distinct source once with the neutral system-font theme', async () => {
     const results = await renderExportDiagrams(bodyWith('graph TD\n  A-->B', 'pie', 'graph TD\n  A-->B'));
     expect(render.renderDiagram).toHaveBeenCalledTimes(2);
-    expect(render.renderDiagram).toHaveBeenCalledWith('graph TD\n  A-->B', getExportDiagramTheme());
+    expect(render.renderDiagram).toHaveBeenCalledWith(
+      'graph TD\n  A-->B',
+      getExportDiagramTheme(),
+      EXPORT_COLUMN_WIDTH,
+      SYSTEM_FONT_FAMILY
+    );
     expect(getExportDiagramTheme().fontFamily).toBe(SYSTEM_FONT_FAMILY);
     expect([...results.keys()]).toEqual(['graph TD\n  A-->B', 'pie']);
   });
@@ -112,18 +121,23 @@ describe('exportNeedsRendering', () => {
 
     render.getCachedDiagram.mockReturnValue(RENDERED);
     expect(exportNeedsRendering(bodyWith('pie'))).toBe(false);
-    expect(render.getCachedDiagram).toHaveBeenCalledWith('pie', getExportDiagramTheme());
+    expect(render.getCachedDiagram).toHaveBeenCalledWith(
+      'pie',
+      getExportDiagramTheme(),
+      EXPORT_COLUMN_WIDTH,
+      SYSTEM_FONT_FAMILY
+    );
   });
 });
 
 describe('renderCopyImages', () => {
-  it('draws on the print surface at twice the pasted size', async () => {
+  it('draws on the render\'s surface at twice the pasted size', async () => {
     const images = await renderCopyImages(bodyWith('graph TD'));
 
     expect(png).toHaveBeenCalledWith(SVG, 200, 100, {
       scale: 2,
       padding: 8,
-      background: getExportDiagramTheme().background,
+      background: RENDERED.surface,
     });
     expect(images.get('graph TD')).toEqual({
       src: 'data:image/png;base64,AQID',
@@ -199,6 +213,64 @@ describe('inlineDiagramsForPrint', () => {
     inlineDiagramsForPrint(body, new Map());
     expect(body.querySelector('.mermaid-error')).toBeNull();
     expect(body.textContent).toBe('graph TD');
+  });
+});
+
+describe('exports follow the author\'s styles', () => {
+  const SOURCE = 'graph TD';
+  let root: HTMLElement;
+  beforeEach(() => {
+    root = bodyWith(SOURCE);
+  });
+
+  it('renders exports at the default column width with the system font as the no-author default', async () => {
+    await renderExportDiagrams(root);
+    expect(EXPORT_COLUMN_WIDTH).toBe(CONTENT_WIDTHS.default);
+    expect(render.renderDiagram).toHaveBeenCalledWith(SOURCE, getExportDiagramTheme(), EXPORT_COLUMN_WIDTH, SYSTEM_FONT_FAMILY);
+  });
+
+  it('the export theme offers neutral\'s dark variant for dark authored backgrounds', () => {
+    expect(getExportDiagramTheme().variants).toEqual({ light: PRINT_PALETTE, dark: neutral.dark });
+  });
+
+  it('copy PNGs and print blocks carry the result\'s surface', async () => {
+    const authored: DiagramResult = {
+      ok: true,
+      id: 'x',
+      svg: SVG,
+      width: 120,
+      height: 80,
+      surface: '#333333',
+      fontFamily: 'Arial',
+      authored: true,
+    };
+    render.renderDiagram.mockResolvedValue(authored);
+    await renderCopyImages(root);
+    expect(png).toHaveBeenCalledWith(SVG, 120, 80, expect.objectContaining({ background: '#333333' }));
+    inlineDiagramsForPrint(root, new Map([[SOURCE, authored]]));
+    expect((root.querySelector('.mermaid-block') as HTMLElement).style.background).toBe('rgb(51, 51, 51)');
+  });
+
+  it('an unstyled print block gets no inline surface', () => {
+    inlineDiagramsForPrint(
+      root,
+      new Map<string, DiagramResult>([
+        [
+          SOURCE,
+          {
+            ok: true,
+            id: 'x',
+            svg: SVG,
+            width: 120,
+            height: 80,
+            surface: getExportDiagramTheme().background,
+            fontFamily: SYSTEM_FONT_FAMILY,
+            authored: false,
+          },
+        ],
+      ])
+    );
+    expect((root.querySelector('.mermaid-block') as HTMLElement).getAttribute('style')).toBeNull();
   });
 });
 
