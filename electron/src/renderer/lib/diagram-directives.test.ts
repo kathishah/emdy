@@ -222,6 +222,17 @@ describe('liftDiagramStyles at the edges', () => {
       themeVariables: { xyChart: { backgroundColor: '#000000', plotColorPalette: '#f00, #0f0' }, radar: { axisLabelFontSize: 14, curveOpacity: 0.5 } },
     });
   });
+  it('ignores theme variables whose names Mermaid can\'t have, so they don\'t make a fence themed', () => {
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": {"text-align": "center"}}}%%\n${GANTT}`)).toEqual({ source: GANTT, styles: { kind: 'none' } });
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": {"primaryColor": "#123", "text-align": "x"}}}%%\n${GANTT}`).styles).toEqual({
+      kind: 'themed',
+      themeVariables: { primaryColor: '#112233' },
+    });
+    expect(liftDiagramStyles(`%%{init: {"themeVariables": {"xyChart": {"title-color": "#123", "titleColor": "#456"}, "x-chart": {"a": "#fff"}}}}%%\n${GANTT}`).styles).toEqual({
+      kind: 'themed',
+      themeVariables: { xyChart: { titleColor: '#445566' } },
+    });
+  });
   it('merges a variable group across blocks, the later block winning', () => {
     const out = liftDiagramStyles('%%{init: {"themeVariables": {"xyChart": {"titleColor": "#111", "backgroundColor": "#000"}}}}%%\n%%{init: {"themeVariables": {"xyChart": {"titleColor": "#222"}}}}%%\ngraph TD; A-->B');
     expect(out.styles.themeVariables).toEqual({ xyChart: { titleColor: '#222222', backgroundColor: '#000000' } });

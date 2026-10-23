@@ -60,6 +60,9 @@ const MAX_FRONT_MATTER_CHARS = 100 * 1024;
 const LIFTED_KEYS = new Set(['theme', 'look', 'fontFamily', 'fontSize', 'themeVariables', 'themeCSS']);
 // Keys Mermaid's sanitizer deletes from a directive; initialize() would keep them.
 const UNSAFE_KEY = /^__|proto|constr/;
+// Every theme variable Mermaid has is named like this; another name (a CSS
+// property such as `text-align`) styles nothing and is dropped.
+const VARIABLE_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
 
 // Mermaid's allowlist for directive values, plus the single quote and the
 // hyphen that real font stacks need, minus the semicolon.
@@ -295,7 +298,7 @@ function liftKey(key: string, value: unknown, found: Found): void {
     case 'themeVariables':
       if (!isPlainObject(value)) break;
       for (const [name, variable] of Object.entries(value)) {
-        if (UNSAFE_KEY.test(name)) continue;
+        if (UNSAFE_KEY.test(name) || !VARIABLE_NAME.test(name)) continue;
         if (name === 'fontFamily' || name === 'fontSize') {
           liftKey(name, variable, found);
         } else if (name === 'background') {
@@ -323,7 +326,7 @@ function liftKey(key: string, value: unknown, found: Found): void {
 function liftGroup(name: string, group: Record<string, unknown>, found: Found): void {
   const valid: Record<string, ThemeVariable> = {};
   for (const [key, value] of Object.entries(group)) {
-    if (!UNSAFE_KEY.test(key) && isValidVariable(key, value)) valid[key] = liftedValue(key, value);
+    if (!UNSAFE_KEY.test(key) && VARIABLE_NAME.test(key) && isValidVariable(key, value)) valid[key] = liftedValue(key, value);
   }
   if (!Object.keys(valid).length) return;
   const previous = found.variables[name];
