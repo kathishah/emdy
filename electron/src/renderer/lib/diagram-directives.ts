@@ -14,6 +14,8 @@ export interface DiagramStyles {
   kind: DiagramStyleKind;
   theme?: string;
   look?: string;
+  /** fontFamily or themeVariables.fontFamily, else a font-family from the root
+   * CSS; fontSize likewise. */
   fontFamily?: string;
   fontSize?: string;
   /** themeVariables.background, else a background or background-color from the
@@ -81,12 +83,16 @@ const UNSAFE_CSS = /url\(|image-set\(|expression\(|@import|[<>\\]|&[#a-z]/i;
 // An unclosed comment runs to the end, as in CSS.
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
 // Root CSS lands on the SVG element in the page, so it keeps to properties that
-// change how the diagram looks and can't move it out of its place.
+// change how the diagram looks and can't move it out of its place. A root font
+// family or size becomes the diagram's font instead (stylesOf), since Mermaid
+// measures labels in that; a weight or style it never measured would clip them.
 const ROOT_PROPERTIES = new Set([
   'background', 'background-color', 'color', 'fill', 'stroke', 'opacity',
-  'font-family', 'font-size', 'font-weight', 'font-style',
+  'font-family', 'font-size',
   'border', 'border-color', 'border-width', 'border-style', 'border-radius', 'padding',
 ]);
+// A plain number, which a root font size reads as px, as Mermaid's config does.
+const PLAIN_NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 interface SplitCss {
   root: string[];
@@ -404,15 +410,42 @@ function isRootDeclaration(declaration: string): boolean {
   return ROOT_PROPERTIES.has(propertyOf(declaration));
 }
 
+/** A declaration's value, without !important. */
+function valueOf(declaration: string): string {
+  return declaration.slice(declaration.indexOf(':') + 1).replace(/!\s*important\s*$/i, '').trim();
+}
+
 /** The value of a background or background-color declaration, without !important. */
 function backgroundOf(declaration: string): string | undefined {
   const property = propertyOf(declaration);
   if (property !== 'background' && property !== 'background-color') return undefined;
-  return declaration.slice(declaration.indexOf(':') + 1).replace(/!\s*important\s*$/i, '').trim();
+  return valueOf(declaration);
 }
 
 function stylesOf(found: Found): DiagramStyles {
-  let root = found.css?.root ?? [];
+  // A root font family or size is the diagram's font unless the author set one
+  // elsewhere; either way it leaves the root, where Mermaid never measured it.
+  let fontFamily = found.fontFamily;
+  let fontSize = found.fontSize;
+  let rootFamily: string | undefined;
+  let rootSize: string | undefined;
+  let root = (found.css?.root ?? []).filter((declaration) => {
+    const property = propertyOf(declaration);
+    if (property === 'font-family') {
+      const value = valueOf(declaration);
+      if (isFontList(value)) rootFamily = value;
+      return false;
+    }
+    if (property === 'font-size') {
+      const value = valueOf(declaration);
+      if (isCssLength(value)) rootSize = value;
+      else if (PLAIN_NUMBER.test(value) && Number(value) > 0) rootSize = `${value}px`;
+      return false;
+    }
+    return true;
+  });
+  fontFamily ??= rootFamily;
+  fontSize ??= rootSize;
   let background = found.background;
   if (background !== undefined) {
     // One source for the surface: an explicit variable wins over the CSS.
@@ -428,13 +461,13 @@ function stylesOf(found: Found): DiagramStyles {
   const rootCss = root.length ? root.join('; ') : undefined;
   const themed = found.theme !== undefined || found.look !== undefined || variables !== undefined;
   // Anything else lifted is partial: `none` means nothing was.
-  const partial = [found.fontFamily, found.fontSize, background, themeCSS, rootCss].some((value) => value !== undefined);
+  const partial = [fontFamily, fontSize, background, themeCSS, rootCss].some((value) => value !== undefined);
 
   const styles: DiagramStyles = { kind: themed ? 'themed' : partial ? 'partial' : 'none' };
   if (found.theme) styles.theme = found.theme;
   if (found.look) styles.look = found.look;
-  if (found.fontFamily) styles.fontFamily = found.fontFamily;
-  if (found.fontSize) styles.fontSize = found.fontSize;
+  if (fontFamily) styles.fontFamily = fontFamily;
+  if (fontSize) styles.fontSize = fontSize;
   if (background) styles.background = background;
   if (variables) styles.themeVariables = variables;
   if (themeCSS) styles.themeCSS = themeCSS;

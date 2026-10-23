@@ -176,6 +176,35 @@ describe('liftDiagramStyles at the edges', () => {
     const css = '.grid path.domain { stroke: #FFFFFF !important; stroke-width: 2000px !important; stroke-linecap: square !important; }';
     expect(liftDiagramStyles(`%%{init: {"themeCSS": ${JSON.stringify(css)}}}%%\n${GANTT}`)).toEqual({ source: GANTT, styles: { kind: 'partial', themeCSS: css } });
   });
+  it('lifts a root font size as the authored size, out of the root CSS', () => {
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { font-size: 20px; background: #fff }"}}%%\ngraph TD; A-->B').styles).toEqual({
+      kind: 'partial',
+      fontSize: '20px',
+      background: '#ffffff',
+      rootCss: 'background: #fff',
+    });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "font-size: 18"}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'partial', fontSize: '18px' });
+  });
+  it('lifts a root font family as the authored font, out of the root CSS', () => {
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { font-family: Arial, sans-serif }"}}%%\ngraph TD; A-->B').styles).toEqual({
+      kind: 'partial',
+      fontFamily: 'Arial, sans-serif',
+    });
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "font-family: \\"Courier New\\", monospace !important"}}%%\ngraph TD; A-->B').styles).toEqual({
+      kind: 'partial',
+      fontFamily: '"Courier New", monospace',
+    });
+  });
+  it('an explicit font wins over the root CSS one, which is dropped', () => {
+    const src = '%%{init: {"themeVariables": {"fontFamily": "Inter", "fontSize": "14px"}, "themeCSS": "& { font-family: Arial; font-size: 20px; color: #111 }"}}%%\ngraph TD; A-->B';
+    expect(liftDiagramStyles(src).styles).toEqual({ kind: 'partial', fontFamily: 'Inter', fontSize: '14px', rootCss: 'color: #111' });
+  });
+  it('drops root font declarations Mermaid could not measure', () => {
+    expect(liftDiagramStyles('%%{init: {"themeCSS": "& { font-weight: bold; font-style: italic; font-family: url-ish(x); font-size: huge }"}}%%\ngraph TD; A-->B')).toEqual({
+      source: 'graph TD; A-->B',
+      styles: { kind: 'none' },
+    });
+  });
   it('keeps only presentational properties for the SVG root', () => {
     expect(liftDiagramStyles('%%{init: {"themeCSS": "& { position: fixed; background: #fff }"}}%%\ngraph TD; A-->B').styles).toEqual({ kind: 'partial', background: '#ffffff', rootCss: 'background: #fff' });
     const out = liftDiagramStyles('%%{init: {"themeCSS": "z-index: 9; & { position: fixed; transform: scale(9); width: 100vw; height: 100vh }"}}%%\ngraph TD; A-->B');

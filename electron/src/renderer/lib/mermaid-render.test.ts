@@ -187,16 +187,21 @@ describe('renderDiagram', () => {
     expect((result as { svg: string }).svg).toContain('fill="#222222"');
   });
 
-  it('puts root CSS with a quoted font name on the root as written', async () => {
+  it('measures in a root CSS font, a quoted name included, and leaves it off the root', async () => {
+    mermaid.render.mockImplementation(async (_id: string, _src: string, container: HTMLElement) => {
+      expect(container.style.fontFamily).toBe('"Courier New", monospace');
+      return { svg: svg() };
+    });
     const result = await renderDiagram(
-      '%%{init: {"themeCSS": "& { font-family: \\"Courier New\\", monospace }"}}%%\ngraph TD; A-->B',
+      '%%{init: {"themeCSS": "& { font-family: \\"Courier New\\", monospace; font-size: 20px }"}}%%\ngraph TD; A-->B',
       light,
       680
     );
-    expect(result).toMatchObject({ ok: true, authored: true });
-    const root = parseRoot((result as { svg: string }).svg);
-    expect(root.getAttribute('style')).toBe('max-width: 120px; font-family: "Courier New", monospace');
-    expect(root.style.fontFamily).toBe('"Courier New", monospace');
+    expect(mermaid.initialize).toHaveBeenCalledWith(
+      expect.objectContaining({ fontFamily: '"Courier New", monospace', themeVariables: expect.objectContaining({ fontSize: '20px' }) })
+    );
+    expect(result).toMatchObject({ ok: true, authored: true, fontFamily: '"Courier New", monospace' });
+    expect(parseRoot((result as { svg: string }).svg).getAttribute('style')).toBe('max-width: 120px;');
   });
 
   it('shows an authored theme Mermaid can\'t compute as the diagram\'s error, leaving nothing on the page', async () => {
