@@ -32,6 +32,34 @@ const INIT_TYPE = /(?:init\b)|(?:initialize\b)/;
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 const MAX_FRONT_MATTER_CHARS = 100 * 1024;
 
+// The keyword Mermaid's Gantt detector looks for, at the start of the text.
+const GANTT_KEYWORD = /gantt\b/y;
+const WHITESPACE = /\s/;
+// DIRECTIVE, matched only where it's asked to start.
+const DIRECTIVE_AT = new RegExp(DIRECTIVE.source, 'iy');
+
+/** Whether Mermaid reads the fence as a Gantt chart: `gantt` first, after the
+ * front matter, init blocks and comments, which Mermaid skips the same way.
+ * Only a Gantt chart takes its width from the column it's drawn in. */
+export function isGanttSource(source: string): boolean {
+  let at = FRONT_MATTER.exec(source)?.[0].length ?? 0;
+  for (;;) {
+    while (at < source.length && WHITESPACE.test(source[at])) at++;
+    if (!source.startsWith('%%', at)) break;
+    // A directive can run over lines and have text after it on its line.
+    DIRECTIVE_AT.lastIndex = at;
+    if (source[at + 2] === '{' && DIRECTIVE_AT.test(source)) {
+      at = DIRECTIVE_AT.lastIndex;
+      continue;
+    }
+    const lineEnd = source.indexOf('\n', at);
+    if (lineEnd === -1) return false;
+    at = lineEnd + 1;
+  }
+  GANTT_KEYWORD.lastIndex = at;
+  return GANTT_KEYWORD.test(source);
+}
+
 /** Whether the author chose the axis interval, in the diagram text, a kept init
  * block or front matter's config. Mermaid lets any of those beat Emdy's, valid
  * or not, so a chart that has one is left as drawn. */

@@ -6,6 +6,9 @@
 //   queue; otherwise a render could pick up another diagram's theme.
 // - A Gantt whose axis dates crowd each other is drawn once more with a tick
 //   interval whose labels fit (gantt-ticks.ts); only that drawing is kept.
+// - Only a Gantt chart takes its width from the column, so only a Gantt is
+//   drawn at the measured width; everything else is drawn at the default
+//   column's, and a zoom step or a resize doesn't redraw it.
 // - Results are cached by (theme, export font, width, source). Rendering is
 //   async, and without the cache every live reload or theme flip back would
 //   redraw every diagram, changing the page height under the reader's scroll
@@ -18,12 +21,14 @@ import {
   FALLBACK_TICK_INTERVAL,
   GANTT_TICK_LADDER,
   ganttSpanMs,
+  isGanttSource,
   isGanttSvg,
   labelsOverlap,
   labelsThatFit,
   pickTickInterval,
 } from './gantt-ticks';
 import { DIAGRAM_FONT_FAMILY, type DiagramTheme } from './mermaid-theme';
+import { CONTENT_WIDTHS } from './types';
 
 export type DiagramResult =
   | {
@@ -71,6 +76,12 @@ function cacheKey(source: string, theme: DiagramTheme, columnWidth: number, expo
   return `${theme.key}\u0000${exportFont ?? ''}\u0000${columnWidth}\u0000${source}`;
 }
 
+/** The width a diagram is drawn at: the column's for a Gantt chart, else a
+ * constant, since no other diagram reads it. */
+function drawingWidth(source: string, columnWidth: number): number {
+  return isGanttSource(source) ? columnWidth : CONTENT_WIDTHS.default;
+}
+
 function remember(key: string, result: DiagramResult): void {
   cache.delete(key);
   cache.set(key, result);
@@ -95,11 +106,11 @@ export function getCachedDiagram(
   columnWidth: number,
   exportFont?: string
 ): DiagramResult | undefined {
-  return lookup(cacheKey(source, theme, columnWidth, exportFont));
+  return lookup(cacheKey(source, theme, drawingWidth(source, columnWidth), exportFont));
 }
 
 /** `columnWidth` is the reading column's width in CSS px, which a Gantt chart
- * takes as its own. `exportFont` replaces the theme's font for a diagram that
+ * takes as its own; other diagrams ignore it. `exportFont` replaces the theme's font for a diagram that
  * names none, for renders that leave the app. */
 export function renderDiagram(
   source: string,
@@ -107,14 +118,15 @@ export function renderDiagram(
   columnWidth: number,
   exportFont?: string
 ): Promise<DiagramResult> {
-  const key = cacheKey(source, theme, columnWidth, exportFont);
+  const width = drawingWidth(source, columnWidth);
+  const key = cacheKey(source, theme, width, exportFont);
   const hit = lookup(key);
   if (hit) return Promise.resolve(hit);
   const pending = inflight.get(key);
   if (pending) return pending;
 
   const task = queue
-    .then(() => renderNow(source, theme, columnWidth, exportFont))
+    .then(() => renderNow(source, theme, width, exportFont))
     .then((result) => {
       remember(key, result);
       return result;
@@ -189,8 +201,8 @@ export function errorMessage(err: unknown): string {
   return message.trim() || 'Unknown error';
 }
 
-/** The offscreen element Mermaid draws in. It is as wide as the reading column,
- * since a Gantt chart takes its parent's width, and has the diagram's font and
+/** The offscreen element Mermaid draws in. It is as wide as the diagram is
+ * drawn (a Gantt chart takes its parent's width), and has the diagram's font and
  * the text settings .mermaid-diagram shows it with, so labels are measured as
  * they'll appear. */
 function renderContainer(columnWidth: number, fontFamily: string): HTMLDivElement {

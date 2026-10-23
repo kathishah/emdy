@@ -8,8 +8,8 @@ import { DIAGRAM_BLOCK_CLASS, DIAGRAM_ERROR_CLASS, DIAGRAM_SOURCE_ATTR } from '.
 interface MermaidBlockProps {
   source: string;
   theme: DiagramTheme;
-  /** The reading column's width in CSS px at zoom 1, which Mermaid lays the
-   * diagram out in. Null until the view has measured it: nothing renders before. */
+  /** The reading column's width in CSS px at zoom 1, which Mermaid lays a
+   * Gantt chart out in. Null until the view has measured it: nothing renders before. */
   columnWidth: number | null;
   /** The line the fence starts on, which palette picks look for. */
   line?: number;

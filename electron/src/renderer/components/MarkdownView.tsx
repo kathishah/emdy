@@ -91,8 +91,8 @@ const LANGUAGE_PATTERN = /language-(\w+)/;
 // so dragging a window edge doesn't redraw them on every frame.
 const COLUMN_WIDTH_SETTLE_MS = 200;
 
-/** The article's content width in CSS px at zoom 1, which Mermaid lays diagrams
- * out in. The setting's width when it measures nothing (jsdom, a hidden window). */
+/** The article's content width in CSS px at zoom 1, which Mermaid lays Gantt
+ * charts out in. The setting's width when it measures nothing (jsdom, a hidden window). */
 function measureColumnWidth(article: HTMLElement | null, contentWidth: ContentWidth, zoom: number): number {
   if (article) {
     const style = getComputedStyle(article);
@@ -333,7 +333,7 @@ export const MarkdownView = React.memo(
     }
     const onMatchesChangedRef = useRef(onMatchesChanged);
 
-    // A change of setting or zoom lays diagrams out again at once. A resize (the
+    // A change of setting or zoom lays Gantt charts out again at once. A resize (the
     // window, the sidebar) waits until it settles, and each diagram keeps its
     // last render meanwhile. A report of the same width (the height changed as
     // a diagram or an image landed) is passed over.

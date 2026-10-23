@@ -3,6 +3,7 @@ import {
   authorSetTickInterval,
   GANTT_TICK_LADDER,
   ganttSpanMs,
+  isGanttSource,
   isGanttSvg,
   labelsOverlap,
   labelsThatFit,
@@ -57,6 +58,24 @@ describe('authorSetTickInterval', () => {
 
   it('ignores an init block Mermaid would ignore', () => {
     expect(authorSetTickInterval('%%{init: {"gantt":{"tickInterval":"1day"}}%%\ngantt')).toBe(false);
+  });
+});
+
+describe('isGanttSource', () => {
+  it('finds the gantt keyword after front matter, init blocks and comments, as Mermaid does', () => {
+    expect(isGanttSource('gantt\n    A :a, 2026-01-01, 30d')).toBe(true);
+    expect(isGanttSource('  gantt')).toBe(true);
+    expect(isGanttSource('---\ntitle: Plan\n---\ngantt\n')).toBe(true);
+    expect(isGanttSource('%%{init: {"theme": "dark"}}%%\n%% a note\ngantt\n')).toBe(true);
+    expect(isGanttSource('%%{init: {\n  "theme": "dark"\n}}%% gantt\n')).toBe(true);
+  });
+
+  it('finds no Gantt in other diagrams, or in the word further down', () => {
+    expect(isGanttSource('graph TD; A-->B')).toBe(false);
+    expect(isGanttSource('ganttish')).toBe(false);
+    expect(isGanttSource('flowchart TD\n  gantt --> B')).toBe(false);
+    expect(isGanttSource('---\nconfig:\n  gantt:\n    useWidth: 720\n---\ngraph TD; A-->B')).toBe(false);
+    expect(isGanttSource('%% gantt\ngraph TD; A-->B')).toBe(false);
   });
 });
 

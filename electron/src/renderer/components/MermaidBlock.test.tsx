@@ -240,7 +240,9 @@ describe('Mermaid blocks in MarkdownView', () => {
   });
 });
 
-describe('Mermaid blocks at the reading column\'s width', () => {
+describe('Mermaid Gantt charts at the reading column\'s width', () => {
+  // Only a Gantt chart takes its width from the column it's drawn in.
+  const GANTT_DOC = doc('gantt\n  dateFormat YYYY-MM-DD\n  A :a, 2026-01-01, 30d');
   const widths: string[] = [];
   // Reports a new content width for the article, as the browser's observer does.
   let resize: ((width: number) => void) | null = null;
@@ -283,14 +285,14 @@ describe('Mermaid blocks at the reading column\'s width', () => {
   });
 
   it('renders in a container of the column width at zoom 1: the setting\'s 680px while the article measures 0', async () => {
-    render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
+    render(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
     await waitFor(() => expect(widths).toEqual(['680px']));
   });
 
   it('renders each diagram once, at the measured column, never at the setting\'s width first', async () => {
     // A 680px setting at zoom 1: .markdown-view's 32px padding on each side leaves the article 616px.
     setClientWidth(616);
-    const two = `${doc(SOURCE)}\n\n\`\`\`mermaid\ngraph TD; B-->C\n\`\`\``;
+    const two = `${GANTT_DOC}\n\n\`\`\`mermaid\ngantt\n  B :b, 2026-02-01, 3d\n\`\`\``;
     render(<MarkdownView content={two} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
     await waitFor(() => expect(widths).toEqual(['616px', '616px']));
     // The observer's report, once settled, measures the same column: nothing renders again.
@@ -301,7 +303,7 @@ describe('Mermaid blocks at the reading column\'s width', () => {
 
   it('divides the measured column by the zoom: a 900px article at zoom 1.5 is a 600px container', async () => {
     setClientWidth(900);
-    render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1.5} />);
+    render(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1.5} />);
     await waitFor(() => expect(widths).toEqual(['600px']));
     await act(() => new Promise((r) => setTimeout(r, 250)));
     expect(widths).toEqual(['600px']);
@@ -309,7 +311,7 @@ describe('Mermaid blocks at the reading column\'s width', () => {
 
   it('ignores a report whose width hasn\'t changed, as when a diagram or an image lands', async () => {
     setClientWidth(616);
-    const { container } = render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
+    const { container } = render(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
     await waitFor(() => expect(container.querySelector('#m')).not.toBeNull());
     await act(() => new Promise((r) => setTimeout(r, 250)));
     const reads = clientWidth?.mock.calls.length ?? 0;
@@ -325,7 +327,7 @@ describe('Mermaid blocks at the reading column\'s width', () => {
   });
 
   it('a resize below the column re-renders after it settles and keeps the old render meanwhile', async () => {
-    const { container } = render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
+    const { container } = render(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
     await waitFor(() => expect(container.querySelector('#m')).not.toBeNull());
     // Let the observer's first report settle; jsdom measures 0, so 680 holds.
     await act(() => new Promise((r) => setTimeout(r, 250)));
@@ -356,12 +358,24 @@ describe('Mermaid blocks at the reading column\'s width', () => {
     expect(container.querySelector('#m')).toBeNull();
   });
 
+  it('draws any other diagram once, at the default column, through a narrower column and a resize', async () => {
+    setClientWidth(616);
+    const { container } = render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
+    await waitFor(() => expect(container.querySelector('#m')).not.toBeNull());
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    setClientWidth(520);
+    act(() => resize?.(520));
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    expect(widths).toEqual(['680px']);
+    expect(container.querySelector('#m')).not.toBeNull();
+  });
+
   it('uses the setting\'s width while the article measures 0, and follows a change of setting at once', async () => {
-    const { container, rerender } = render(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="wide" zoom={1} />);
+    const { container, rerender } = render(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="wide" zoom={1} />);
     await waitFor(() => expect(widths).toEqual(['960px']));
     await waitFor(() => expect(container.querySelector('.mermaid-block')?.getAttribute('aria-busy')).toBe('false'));
 
-    rerender(<MarkdownView content={DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
+    rerender(<MarkdownView content={GANTT_DOC} colors={warm.light} palette={warm} contentWidth="default" zoom={1} />);
     // Already asking for the 680 render, without waiting for the observer.
     expect(container.querySelector('.mermaid-block')?.getAttribute('aria-busy')).toBe('true');
     await waitFor(() => expect(widths).toEqual(['960px', '680px']));

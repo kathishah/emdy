@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { themes } from './color-themes';
 import { buildDiagramTheme, SYSTEM_FONT_FAMILY } from './mermaid-theme';
+import { CONTENT_WIDTHS } from './types';
 import {
   applyRootCss,
   fillMarkersWith,
@@ -137,6 +138,29 @@ describe('renderDiagram', () => {
     await renderDiagram('gantt\n dateFormat YYYY-MM-DD', light, 520);
     expect(mermaid.render).toHaveBeenCalledTimes(2);
     expect(getCachedDiagram('gantt\n dateFormat YYYY-MM-DD', light, 520)).toBeDefined();
+  });
+  it('renders a Gantt chart again when the column width changes, in a container that wide', async () => {
+    const widths: string[] = [];
+    mermaid.render.mockImplementation(async (_id: string, _src: string, container: HTMLElement) => {
+      widths.push(container.style.width);
+      return { svg: svg() };
+    });
+    const gantt = '%%{init: {"theme": "dark"}}%%\ngantt\n dateFormat YYYY-MM-DD';
+    await renderDiagram(gantt, light, 616);
+    await renderDiagram(gantt, light, 637);
+    expect(widths).toEqual(['616px', '637px']);
+  });
+  it('renders any other diagram once, at the default column width, whatever the column measures', async () => {
+    const widths: string[] = [];
+    mermaid.render.mockImplementation(async (_id: string, _src: string, container: HTMLElement) => {
+      widths.push(container.style.width);
+      return { svg: svg() };
+    });
+    await renderDiagram('graph TD; A-->B', light, 616);
+    await renderDiagram('graph TD; A-->B', light, 637);
+    expect(widths).toEqual([`${CONTENT_WIDTHS.default}px`]);
+    expect(getCachedDiagram('graph TD; A-->B', light, 616)).toMatchObject({ ok: true });
+    expect(getCachedDiagram('graph TD; A-->B', light, 637)).toBe(getCachedDiagram('graph TD; A-->B', light, 616));
   });
   it('a different export font is a different entry', async () => {
     await renderDiagram('pie', light, 680);
