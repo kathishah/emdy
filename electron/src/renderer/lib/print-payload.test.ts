@@ -95,6 +95,9 @@ describe('buildPrintPayload', () => {
       svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"></svg>',
       width: 160,
       height: 90,
+      surface: '#ffffff',
+      fontFamily: 'Arial, sans-serif',
+      authored: false,
     };
 
     const html = buildPrintPayload(host, '/docs/readme.md', new Map([['graph TD', printRender]]))!.html;
@@ -115,7 +118,7 @@ describe('buildPrintPayload', () => {
 
     const pending = preparePrintPayload(host, '/docs/a.md');
     host.innerHTML = '<div class="markdown-body"><p>From B</p></div>';
-    finishRender({ ok: true, id: 'd', svg: '<svg viewBox="0 0 40 20"></svg>', width: 40, height: 20 });
+    finishRender({ ok: true, id: 'd', svg: '<svg viewBox="0 0 40 20"></svg>', width: 40, height: 20, surface: '#ffffff', fontFamily: 'Arial, sans-serif', authored: false });
     const payload = (await pending)!;
 
     expect(payload.title).toBe('a.md');

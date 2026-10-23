@@ -64,7 +64,7 @@ describe('Mermaid blocks in MarkdownView', () => {
     expect(container.querySelector('pre')).toBeNull();
     // Sized in em so it scales with zoom: 120px at the 16px base.
     expect((container.querySelector('.mermaid-diagram') as HTMLElement).style.width).toBe('7.5em');
-    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), SOURCE);
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), SOURCE, expect.any(HTMLElement));
   });
 
   it('leaves other code fences alone', () => {

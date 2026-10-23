@@ -72,9 +72,12 @@ const COLOR_CHARS = /^[\w\s#%(),./+-]+$/;
 
 // CSS that loads something or runs script.
 const LOADS = /url\(|image-set\(|expression\(/i;
-// themeCSS is dropped whole for any of that, for @import or markup, or for an
-// escape, which can spell any of them past these patterns.
-const UNSAFE_CSS = /url\(|image-set\(|expression\(|@import|[<>\\]/i;
+// themeCSS is dropped whole for any of that, for @import or markup, for an
+// escape, which can spell any of them past these patterns, or for a character
+// reference (`&#x7d;`, `&rcub;`), which the page decodes inside the SVG's
+// <style> into a brace that ends Mermaid's scope. `&` alone, the root
+// selector, stays.
+const UNSAFE_CSS = /url\(|image-set\(|expression\(|@import|[<>\\]|&[#a-z]/i;
 // An unclosed comment runs to the end, as in CSS.
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
 // Root CSS lands on the SVG element in the page, so it keeps to properties that

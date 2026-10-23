@@ -208,8 +208,18 @@ describe('liftDiagramStyles at the edges', () => {
     ['a string broken across lines', '& { font-family: "a\n; b" }'],
     ['an escape, which could spell url(', '.a { fill: u\\72l(x) }'],
     ['an image-set, which loads a URL from a string', '.a { background: image-set("x.png" 1x) }'],
+    ['a hex character reference, which the page reads as a brace', 'text { fill: red } &#x7d; body { display: none }'],
+    ['a decimal character reference', 'text { fill: red } &#125; body { display: none }'],
+    ['a named character reference', 'text { fill: red } &rcub; body { display: none }'],
+    ['a character reference inside a declaration', '.x { fill: red &#x7d body &#x7b display: none &#x7d }'],
+    ['a character reference in a root declaration', '& { fill: red&#x3b position: fixed }'],
   ])('drops themeCSS with %s whole', (_, css) => {
     const out = liftDiagramStyles(`%%{init: {"themeCSS": ${JSON.stringify(css)}}}%%\ngraph TD; A-->B`);
     expect(out).toEqual({ source: 'graph TD; A-->B', styles: { kind: 'none' } });
+  });
+  it('still reads an ampersand as the root selector, or before a pseudo-class', () => {
+    const lift = (css: string) => liftDiagramStyles(`%%{init: {"themeCSS": ${JSON.stringify(css)}}}%%\ngraph TD; A-->B`).styles;
+    expect(lift('& { color: #111 }')).toEqual({ kind: 'partial', rootCss: 'color: #111' });
+    expect(lift('.a { fill: red; &:hover { fill: blue } }')).toEqual({ kind: 'partial', themeCSS: '.a { fill: red; &:hover { fill: blue } }' });
   });
 });

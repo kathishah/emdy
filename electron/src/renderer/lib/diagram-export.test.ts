@@ -29,7 +29,16 @@ vi.mock('./diagram-image', async (importOriginal) => ({
 const SVG =
   '<svg id="emdy-mermaid-1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" ' +
   'style="max-width: 200px;" viewBox="0 0 200 100"><title>Checkout flow</title><g stroke-width="2"></g></svg>';
-const RENDERED: DiagramResult = { ok: true, id: 'emdy-mermaid-1', svg: SVG, width: 200, height: 100 };
+const RENDERED: DiagramResult = {
+  ok: true,
+  id: 'emdy-mermaid-1',
+  svg: SVG,
+  width: 200,
+  height: 100,
+  surface: '#ffffff',
+  fontFamily: 'Arial, sans-serif',
+  authored: false,
+};
 
 /** A markdown body with one diagram block per source, shaped like MermaidBlock's output. */
 function bodyWith(...sources: string[]): HTMLElement {

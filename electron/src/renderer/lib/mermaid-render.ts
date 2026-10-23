@@ -4,15 +4,29 @@
 //   first use: documents without diagrams never load it.
 // - Mermaid's config is global, so each initialize() + render() pair runs in a
 //   queue; otherwise a render could pick up another diagram's theme.
-// - Results are cached by (theme, source). Rendering is async, and without the
-//   cache every live reload or theme flip back would redraw every diagram,
-//   changing the page height under the reader's scroll position.
+// - Results are cached by (theme, export font, width, source). Rendering is
+//   async, and without the cache every live reload or theme flip back would
+//   redraw every diagram, changing the page height under the reader's scroll
+//   position.
 
-import type { MermaidConfig } from 'mermaid';
+import { planDiagramRender, resolveThemeSurface } from './diagram-config';
+import { liftDiagramStyles } from './diagram-directives';
 import { DIAGRAM_FONT_FAMILY, type DiagramTheme } from './mermaid-theme';
 
 export type DiagramResult =
-  | { ok: true; id: string; svg: string; width: number; height: number }
+  | {
+      ok: true;
+      id: string;
+      svg: string;
+      width: number;
+      height: number;
+      /** The opaque color the diagram is drawn on. */
+      surface: string;
+      /** The font its labels were measured in. */
+      fontFamily: string;
+      /** Whether the fence brought styles of its own. */
+      authored: boolean;
+    }
   | { ok: false; error: string };
 
 export type RenderedDiagram = Extract<DiagramResult, { ok: true }>;
@@ -39,8 +53,10 @@ function loadMermaid(): Promise<Mermaid> {
   return loader;
 }
 
-function cacheKey(source: string, theme: DiagramTheme): string {
-  return `${theme.key}\u0000${source}`;
+// The source settles the styles a fence brings, so the key needn't hold them,
+// and a lookup (MermaidBlock makes one on every render) lifts and plans nothing.
+function cacheKey(source: string, theme: DiagramTheme, columnWidth: number, exportFont?: string): string {
+  return `${theme.key}\u0000${exportFont ?? ''}\u0000${columnWidth}\u0000${source}`;
 }
 
 function remember(key: string, result: DiagramResult): void {
@@ -53,24 +69,40 @@ function remember(key: string, result: DiagramResult): void {
   }
 }
 
-/** Synchronous cache lookup, so a remounted block can paint its diagram on the
- * first frame instead of flashing a placeholder. */
-export function getCachedDiagram(source: string, theme: DiagramTheme): DiagramResult | undefined {
-  const key = cacheKey(source, theme);
+function lookup(key: string): DiagramResult | undefined {
   const hit = cache.get(key);
   if (hit) remember(key, hit);
   return hit;
 }
 
-export function renderDiagram(source: string, theme: DiagramTheme): Promise<DiagramResult> {
-  const key = cacheKey(source, theme);
-  const hit = getCachedDiagram(source, theme);
+/** Synchronous cache lookup, so a remounted block can paint its diagram on the
+ * first frame instead of flashing a placeholder. */
+export function getCachedDiagram(
+  source: string,
+  theme: DiagramTheme,
+  columnWidth: number,
+  exportFont?: string
+): DiagramResult | undefined {
+  return lookup(cacheKey(source, theme, columnWidth, exportFont));
+}
+
+/** `columnWidth` is the reading column's width in CSS px, which a Gantt chart
+ * takes as its own. `exportFont` replaces the theme's font for a diagram that
+ * names none, for renders that leave the app. */
+export function renderDiagram(
+  source: string,
+  theme: DiagramTheme,
+  columnWidth: number,
+  exportFont?: string
+): Promise<DiagramResult> {
+  const key = cacheKey(source, theme, columnWidth, exportFont);
+  const hit = lookup(key);
   if (hit) return Promise.resolve(hit);
   const pending = inflight.get(key);
   if (pending) return pending;
 
   const task = queue
-    .then(() => renderNow(source, theme))
+    .then(() => renderNow(source, theme, columnWidth, exportFont))
     .then((result) => {
       remember(key, result);
       return result;
@@ -79,20 +111,6 @@ export function renderDiagram(source: string, theme: DiagramTheme): Promise<Diag
   queue = task.catch(() => undefined);
   inflight.set(key, task);
   return task;
-}
-
-function configFor(theme: DiagramTheme): MermaidConfig {
-  return {
-    startOnLoad: false,
-    // Emdy opens arbitrary files: no click handlers, sanitized labels.
-    // Mermaid also refuses to let a diagram's own directives loosen this.
-    securityLevel: 'strict',
-    suppressErrorRendering: true,
-    theme: 'base',
-    look: 'classic',
-    fontFamily: theme.fontFamily,
-    themeVariables: theme.variables,
-  };
 }
 
 async function fontsReady(fontFamily: string): Promise<void> {
@@ -132,9 +150,26 @@ export function hasSize(result: DiagramResult | null | undefined): result is Ren
 
 /** Mermaid's classic look hard-codes white fills on ER "zero" cardinality
  * markers, which shows up as solid dots on dark themes. They're meant to read
- * as hollow, so give them the diagram's background. */
-export function fillMarkersWith(svg: string, background: string): string {
-  return svg.replace(/<marker\b[\s\S]*?<\/marker>/gi, (marker) => marker.replace(/fill="white"/gi, `fill="${background}"`));
+ * as hollow, so give them the surface the diagram is drawn on. */
+export function fillMarkersWith(svg: string, surface: string): string {
+  return svg.replace(/<marker\b[\s\S]*?<\/marker>/gi, (marker) => marker.replace(/fill="white"/gi, `fill="${surface}"`));
+}
+
+/** Adds the author's declarations for the SVG root (themeCSS's bare ones and
+ * `& { … }` bodies) to the root's style attribute, after Mermaid's inline
+ * max-width. They're escaped, so the page reads exactly what the lift kept: a
+ * quote can't end the attribute, nor a character reference turn into a `;` and
+ * bring in another property. */
+export function applyRootCss(svg: string, css: string | undefined): string {
+  if (!css) return svg;
+  const declarations = css.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return svg.replace(/<svg\b[^>]*>/i, (root) => {
+    const style = /\sstyle="([^"]*)"/i.exec(root);
+    if (!style) return `${root.slice(0, 4)} style="${declarations}"${root.slice(4)}`;
+    const own = style[1].trimEnd();
+    const merged = own ? `${own}${own.endsWith(';') ? '' : ';'} ${declarations}` : declarations;
+    return `${root.slice(0, style.index)} style="${merged}"${root.slice(style.index + style[0].length)}`;
+  });
 }
 
 export function errorMessage(err: unknown): string {
@@ -142,20 +177,56 @@ export function errorMessage(err: unknown): string {
   return message.trim() || 'Unknown error';
 }
 
-async function renderNow(source: string, theme: DiagramTheme): Promise<DiagramResult> {
+/** The offscreen element Mermaid draws in. It is as wide as the reading column,
+ * since a Gantt chart takes its parent's width, and has the diagram's font and
+ * the text settings .mermaid-diagram shows it with, so labels are measured as
+ * they'll appear. */
+function renderContainer(columnWidth: number, fontFamily: string): HTMLDivElement {
+  const container = document.createElement('div');
+  container.style.cssText =
+    'position: absolute; left: -99999px; top: 0; visibility: hidden; line-height: 1.5; white-space: normal';
+  container.style.width = `${columnWidth}px`;
+  container.style.fontFamily = fontFamily;
+  return container;
+}
+
+async function renderNow(
+  source: string,
+  theme: DiagramTheme,
+  columnWidth: number,
+  exportFont: string | undefined
+): Promise<DiagramResult> {
   const mermaid = await loadMermaid();
-  await fontsReady(theme.fontFamily);
-  mermaid.initialize(configFor(theme));
+  const lifted = liftDiagramStyles(source);
+  const plan = planDiagramRender(theme, lifted.styles, exportFont);
+  await fontsReady(plan.fontFamily);
   const id = `emdy-mermaid-${++renderCount}`;
+  const container = renderContainer(columnWidth, plan.fontFamily);
   try {
-    const rendered = await mermaid.render(id, source);
-    const svg = fillMarkersWith(rendered.svg, theme.background);
-    return { ok: true, id, svg, ...measureSvg(svg) };
+    // Mermaid's color math throws on some authored theme values; inside the
+    // try, that shows as the diagram's error, as a parse error does.
+    mermaid.initialize({
+      startOnLoad: false,
+      // Emdy opens arbitrary files: no click handlers, sanitized labels.
+      // Mermaid also refuses to let a diagram's own directives loosen this.
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      ...plan.config,
+    });
+    const surface =
+      plan.surface.kind === 'theme'
+        ? resolveThemeSurface(mermaid.mermaidAPI.getConfig().themeVariables, theme.variants)
+        : plan.surface.color;
+    document.body.appendChild(container);
+    const rendered = await mermaid.render(id, lifted.source, container);
+    const svg = fillMarkersWith(applyRootCss(rendered.svg, plan.rootCss), surface);
+    return { ok: true, id, svg, ...measureSvg(svg), surface, fontFamily: plan.fontFamily, authored: plan.authored };
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   } finally {
-    // Mermaid renders into a scratch element on <body>; make sure it's gone
-    // even on error paths.
+    // Mermaid draws in a scratch element inside the container; make sure both
+    // are gone even on error paths.
+    container.remove();
     document.getElementById(`d${id}`)?.remove();
   }
 }
