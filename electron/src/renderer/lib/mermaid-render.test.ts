@@ -13,7 +13,7 @@ import {
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
   render: vi.fn(),
-  mermaidAPI: { getConfig: vi.fn(() => ({ themeVariables: {} })) },
+  mermaidAPI: { getConfig: vi.fn(() => ({ themeVariables: {} })), getDiagramFromText: vi.fn() },
 }));
 vi.mock('mermaid', () => ({ default: mermaid }));
 
@@ -204,6 +204,138 @@ describe('renderDiagram', () => {
     expect(result).toMatchObject({ ok: true, fontFamily: SYSTEM_FONT_FAMILY, authored: false });
     expect(getCachedDiagram('pie', light, 680, SYSTEM_FONT_FAMILY)).toBe(result);
     expect(getCachedDiagram('pie', light, 680)).toBeUndefined();
+  });
+});
+
+describe('crowded Gantt axes', () => {
+  // A Gantt SVG whose axis runs over `axis` and whose labels sit at the given
+  // spans; the stubbed getBoundingClientRect below reads them back.
+  const ganttSvg = (interval: string, spans: Array<[number, number]>, axes = 1, axis: [number, number] = [0, 480]) => {
+    const grid = `<g class="grid"><path class="domain" data-left="${axis[0]}" data-right="${axis[1]}"></path>${spans
+      .map(([left, right]) => `<g class="tick"><text data-left="${left}" data-right="${right}">x</text></g>`)
+      .join('')}</g>`;
+    return `<svg id="d" aria-roledescription="gantt" data-interval="${interval}" style="max-width: 680px;" viewBox="0 0 680 200">${grid.repeat(axes)}</svg>`;
+  };
+  // 60 px labels 40 px apart; with the 4 px gap, 7 fit on a 480 px axis.
+  const crowded: Array<[number, number]> = [[0, 60], [40, 100], [80, 140]];
+  const spaced: Array<[number, number]> = [[0, 60], [100, 160], [200, 260]];
+  const intervalOf = (call: unknown[]) => (call[0] as { gantt?: { tickInterval?: string } }).gantt?.tickInterval;
+  const intervals = () => mermaid.initialize.mock.calls.map(intervalOf);
+  const lastInterval = () => {
+    const call = mermaid.initialize.mock.lastCall;
+    return call ? intervalOf(call) : undefined;
+  };
+  const source = 'gantt\n    dateFormat YYYY-MM-DD\n    A :a, 2026-01-01, 30d';
+  const DAY = 24 * 3600 * 1000;
+  /** Mermaid's parse of a chart running `days` from 1 January 2026. */
+  const spanning = (days: number) =>
+    mermaid.mermaidAPI.getDiagramFromText.mockResolvedValue({
+      db: {
+        getTasks: () => [
+          { startTime: new Date(Date.UTC(2026, 0, 1)), endTime: new Date(Date.UTC(2026, 0, 1) + days * DAY / 2) },
+          { startTime: new Date(Date.UTC(2026, 0, 1) + DAY / 4), endTime: new Date(Date.UTC(2026, 0, 1) + days * DAY) },
+        ],
+      },
+    });
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const left = Number(this.getAttribute('data-left') ?? 0);
+      const right = Number(this.getAttribute('data-right') ?? 0);
+      return { left, right, width: right - left, top: 0, bottom: 10, height: 10, x: left, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    mermaid.mermaidAPI.getDiagramFromText.mockReset();
+    spanning(30);
+    return () => vi.restoreAllMocks();
+  });
+
+  /** Mermaid draws crowded labels until it's given one of `fits`. */
+  const drawFitting = (...fits: string[]) =>
+    mermaid.render.mockImplementation(async () => {
+      const interval = lastInterval() ?? 'auto';
+      return { svg: ganttSvg(interval, fits.includes(interval) ? spaced : crowded) };
+    });
+
+  it('redraws a crowded one-month chart once, a week apart, and caches the second drawing', async () => {
+    drawFitting();
+    const result = await renderDiagram(source, light, 680);
+    expect(mermaid.render).toHaveBeenCalledTimes(2);
+    expect(mermaid.mermaidAPI.getDiagramFromText).toHaveBeenCalledWith(source);
+    expect(mermaid.initialize.mock.calls[1][0]).toEqual({ ...mermaid.initialize.mock.calls[0][0], gantt: { tickInterval: '1week' } });
+    expect(result).toMatchObject({ ok: true, svg: expect.stringContaining('data-interval="1week"') });
+    expect(getCachedDiagram(source, light, 680)).toBe(result);
+  });
+
+  it('gives a crowded two-day chart hours apart, not a week', async () => {
+    spanning(2);
+    drawFitting();
+    await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '12hour']);
+    expect(mermaid.render).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a crowded ten-year chart months apart in two drawings', async () => {
+    spanning(3652);
+    drawFitting();
+    await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '12month']);
+    expect(mermaid.render).toHaveBeenCalledTimes(2);
+  });
+
+  it('fits the labels of the most crowded axis', async () => {
+    // The top axis is half as wide: 3 labels fit, so a month's ticks are two weeks apart.
+    mermaid.render.mockImplementation(async () => ({
+      svg: ganttSvg('auto', crowded, 1).replace('</svg>', '') + ganttSvg('auto', crowded, 1, [0, 200]).replace(/^<svg[^>]*>/, ''),
+    }));
+    await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '2week']);
+  });
+
+  it('climbs from a week when Mermaid can\'t give the dates', async () => {
+    mermaid.mermaidAPI.getDiagramFromText.mockRejectedValue(new Error('no parse'));
+    drawFitting('2week');
+    const result = await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '1week', '2week']);
+    expect(result).toMatchObject({ ok: true, svg: expect.stringContaining('data-interval="2week"') });
+  });
+
+  it('climbs from a week for a chart without tasks', async () => {
+    mermaid.mermaidAPI.getDiagramFromText.mockResolvedValue({ db: { getTasks: () => [] } });
+    drawFitting('1week');
+    await renderDiagram(source, light, 680);
+    expect(intervals()).toEqual([undefined, '1week']);
+  });
+
+  it('draws a Gantt that fits once, without parsing it again', async () => {
+    drawFitting('auto');
+    await renderDiagram(source, light, 680);
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+    expect(mermaid.mermaidAPI.getDiagramFromText).not.toHaveBeenCalled();
+  });
+
+  it('measures the top and bottom axes apart', async () => {
+    mermaid.render.mockImplementation(async () => ({ svg: ganttSvg('auto', spaced, 2) }));
+    await renderDiagram(source, light, 680);
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an author\'s interval alone even when its labels overlap', async () => {
+    drawFitting();
+    await renderDiagram('gantt\n    tickInterval 1day\n    A :a, 2026-01-01, 30d', light, 680);
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws a flowchart once, with no gantt settings', async () => {
+    mermaid.render.mockImplementation(async () => ({ svg: ganttSvg('auto', crowded).replace('"gantt"', '"flowchart-v2"') }));
+    await renderDiagram('graph TD; A-->B', light, 680);
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+    expect(mermaid.initialize.mock.calls[0][0]).not.toHaveProperty('gantt');
+  });
+
+  it('removes the container after measuring', async () => {
+    drawFitting();
+    await renderDiagram(source, light, 680);
+    expect(document.body.children.length).toBe(0);
   });
 });
 

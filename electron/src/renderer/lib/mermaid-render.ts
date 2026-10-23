@@ -4,6 +4,8 @@
 //   first use: documents without diagrams never load it.
 // - Mermaid's config is global, so each initialize() + render() pair runs in a
 //   queue; otherwise a render could pick up another diagram's theme.
+// - A Gantt whose axis dates crowd each other is drawn once more with a tick
+//   interval whose labels fit (gantt-ticks.ts); only that drawing is kept.
 // - Results are cached by (theme, export font, width, source). Rendering is
 //   async, and without the cache every live reload or theme flip back would
 //   redraw every diagram, changing the page height under the reader's scroll
@@ -11,6 +13,16 @@
 
 import { planDiagramRender, resolveThemeSurface } from './diagram-config';
 import { liftDiagramStyles } from './diagram-directives';
+import {
+  authorSetTickInterval,
+  FALLBACK_TICK_INTERVAL,
+  GANTT_TICK_LADDER,
+  ganttSpanMs,
+  isGanttSvg,
+  labelsOverlap,
+  labelsThatFit,
+  pickTickInterval,
+} from './gantt-ticks';
 import { DIAGRAM_FONT_FAMILY, type DiagramTheme } from './mermaid-theme';
 
 export type DiagramResult =
@@ -190,6 +202,44 @@ function renderContainer(columnWidth: number, fontFamily: string): HTMLDivElemen
   return container;
 }
 
+/** Puts the drawing in the container and measures each axis (a Gantt can have
+ * one above as well as below). When labels on any of them run into each other,
+ * returns how many labels fit on the most crowded one; otherwise null. */
+function crowdedAxisFit(container: HTMLElement, svg: string): number | null {
+  container.innerHTML = svg;
+  try {
+    let fit: number | null = null;
+    for (const axis of Array.from(container.querySelectorAll('.grid'))) {
+      const spans = Array.from(axis.querySelectorAll('.tick text'), (label) => label.getBoundingClientRect())
+        // An empty label takes no room.
+        .filter((box) => box.right > box.left);
+      if (!labelsOverlap(spans)) continue;
+      // The axis line runs the chart's whole time range; the labels' own
+      // extent stands in for it if there's none.
+      const line = axis.querySelector('.domain')?.getBoundingClientRect();
+      const width =
+        line && line.right > line.left
+          ? line.right - line.left
+          : Math.max(...spans.map((box) => box.right)) - Math.min(...spans.map((box) => box.left));
+      const here = labelsThatFit(width, Math.max(...spans.map((box) => box.right - box.left)));
+      fit = fit === null ? here : Math.min(fit, here);
+    }
+    return fit;
+  } finally {
+    container.replaceChildren();
+  }
+}
+
+/** The chart's time range, from Mermaid's own parse of it (no drawing). */
+async function ganttSpan(mermaid: Mermaid, source: string): Promise<number | null> {
+  try {
+    const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+    return ganttSpanMs((diagram.db as { getTasks?: () => unknown }).getTasks?.());
+  } catch {
+    return null;
+  }
+}
+
 async function renderNow(
   source: string,
   theme: DiagramTheme,
@@ -205,21 +255,44 @@ async function renderNow(
   try {
     // Mermaid's color math throws on some authored theme values; inside the
     // try, that shows as the diagram's error, as a parse error does.
-    mermaid.initialize({
+    const config = {
       startOnLoad: false,
       // Emdy opens arbitrary files: no click handlers, sanitized labels.
       // Mermaid also refuses to let a diagram's own directives loosen this.
-      securityLevel: 'strict',
+      securityLevel: 'strict' as const,
       suppressErrorRendering: true,
       ...plan.config,
-    });
+    };
+    mermaid.initialize(config);
     const surface =
       plan.surface.kind === 'theme'
         ? resolveThemeSurface(mermaid.mermaidAPI.getConfig().themeVariables, theme.variants)
         : plan.surface.color;
     document.body.appendChild(container);
-    const rendered = await mermaid.render(id, lifted.source, container);
-    const svg = fillMarkersWith(applyRootCss(rendered.svg, plan.rootCss), surface);
+    const draw = async () =>
+      fillMarkersWith(applyRootCss((await mermaid.render(id, lifted.source, container)).svg, plan.rootCss), surface);
+    let svg = await draw();
+    // Mermaid's Gantt axis can crowd its dates at the column's width. Unless
+    // the author chose an interval, draw once more with one whose labels fit.
+    if (isGanttSvg(svg) && !authorSetTickInterval(lifted.source)) {
+      let fit = crowdedAxisFit(container, svg);
+      if (fit !== null) {
+        const redraw = async (tickInterval: string) => {
+          mermaid.initialize({ ...config, gantt: { ...plan.config.gantt, tickInterval } });
+          svg = await draw();
+        };
+        const span = await ganttSpan(mermaid, lifted.source);
+        if (span !== null) {
+          await redraw(pickTickInterval(span, fit));
+        } else {
+          for (const interval of GANTT_TICK_LADDER.slice(GANTT_TICK_LADDER.indexOf(FALLBACK_TICK_INTERVAL))) {
+            await redraw(interval);
+            fit = crowdedAxisFit(container, svg);
+            if (fit === null) break;
+          }
+        }
+      }
+    }
     return { ok: true, id, svg, ...measureSvg(svg), surface, fontFamily: plan.fontFamily, authored: plan.authored };
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
