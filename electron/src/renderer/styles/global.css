@@ -1195,6 +1195,12 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 }
 .editor-pane .cm-panels { background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
 
+/* Editor scrollbars stay visible so long documents show their scroll position. */
+.editor-pane .cm-scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+.editor-pane .cm-scroller::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.editor-pane .cm-scroller::-webkit-scrollbar-track { background: transparent; }
+.editor-pane .cm-scroller::-webkit-scrollbar-corner { background: transparent; }
+
 .editor-divider {
   width: 5px;
   flex-shrink: 0;
