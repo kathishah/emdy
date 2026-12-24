@@ -51,6 +51,7 @@ export function EditorPane({ value, onChange, dark, viewRef, onHistory }: Editor
   return (
     <CodeMirror
       ref={innerRef}
+      height="100%"
       value={value}
       onChange={handleChange}
       onCreateEditor={onCreateEditor}

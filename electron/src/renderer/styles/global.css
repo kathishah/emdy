@@ -1186,7 +1186,10 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   background: var(--bg-secondary);
   overflow: hidden;
 }
-.editor-pane .cm-editor { flex: 1; min-height: 0; font-size: 13px; }
+/* react-codemirror wraps .cm-editor in a theme div; both must fill the pane so
+   .cm-scroller overflows and scrolls instead of the editor growing past it. */
+.editor-pane > div:not(.edit-toolbar) { flex: 1; min-height: 0; }
+.editor-pane .cm-editor { height: 100%; font-size: 13px; }
 .editor-pane .cm-editor.cm-focused { outline: none; }
 .editor-pane .cm-scroller {
   font-family: var(--font-mono);
