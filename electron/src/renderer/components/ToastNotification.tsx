@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 export interface Toast {
   id: number;
   message: string;
-  type: 'info' | 'success' | 'error';
+  type: 'info' | 'success' | 'error' | 'warning';
 }
 
 interface ToastNotificationProps {

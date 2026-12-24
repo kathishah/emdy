@@ -89,6 +89,8 @@ export interface ElectronAPI {
   openFileDialog: () => Promise<{ filePath: string; content: string } | null>;
   openDirDialog: () => Promise<{ dirPath: string; entries: FileEntry[] } | null>;
   readFile: (filePath: string) => Promise<string>;
+  writeFile: (filePath: string, content: string) => Promise<void>;
+  canWriteFile: (filePath: string) => Promise<boolean>;
   scanDirectory: (dirPath: string) => Promise<FileEntry[]>;
   showItemInFolder: (filePath: string) => Promise<void>;
   openInNewWindow: (filePath: string) => Promise<void>;
@@ -101,6 +103,9 @@ export interface ElectronAPI {
   unwatchDir: () => Promise<void>;
   onDirEntriesUpdated: (callback: (entries: FileEntry[]) => void) => () => void;
   setMenuHasFile: (hasFile: boolean) => Promise<void>;
+  setUnsaved: (unsaved: boolean) => Promise<void>;
+  confirmClose: () => Promise<void>;
+  onSaveAndClose: (callback: () => void) => () => void;
   reportWindowState: (state: WindowState) => void;
   exportPDF: (opts: { html: string; title: string }) => Promise<PdfExportResult>;
   print: (opts: { html: string; title: string }) => Promise<PrintResult>;

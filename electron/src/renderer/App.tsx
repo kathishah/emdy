@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import { MarkdownView, type MarkdownViewHandle } from './components/MarkdownView';
 import { DirectoryBrowser } from './components/DirectoryBrowser';
 import { Toolbar } from './components/Toolbar';
@@ -16,7 +17,11 @@ import { SupportBanner } from './components/SupportBanner';
 import { AboutDialog } from './components/AboutDialog';
 import { UpdateDialog } from './components/UpdateDialog';
 import { FindBar, type FindBarMode } from './components/FindBar';
+import { EditorPane, applyFormat, editorCommands, type FormatFn } from './components/EditorPane';
+import { EditToolbar, type EditCommand } from './components/EditToolbar';
+import { UnsavedDialog, type UnsavedPrompt } from './components/UnsavedDialog';
 import { useAnnounce } from './hooks/useAnnounce';
+import { useEditMode, type EditMode, type DirtyChoice } from './hooks/useEditMode';
 import { useDisplaySettings } from './hooks/useDisplaySettings';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useFileWatcher } from './hooks/useFileWatcher';
@@ -35,6 +40,8 @@ import { exportNeedsRendering } from './lib/diagram-export';
 import { holdScrollPosition } from './lib/scroll-restore';
 import { isInsideFolder } from '../shared/paths';
 import { FILE_TOO_LARGE } from '../shared/read-errors';
+import { toggleInline, toggleHeading, togglePrefix, insertBlock, insertLink } from './lib/markdown-edits';
+import type { EditorView } from '@codemirror/view';
 
 type FindMode = 'multi-persistent' | 'zero' | 'over-cap';
 
@@ -132,6 +139,17 @@ export function App() {
   const pendingLineNumberRef = useRef<number | null>(null);
   const editDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Edit mode: hook lives below (needs nav + toasts); callbacks before it
+  // reach it through the ref.
+  const editRef = useRef<EditMode | null>(null);
+  const editorViewRef = useRef<EditorView | null>(null);
+  const [unsavedPrompt, setUnsavedPrompt] = useState<UnsavedPrompt | null>(null);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const [historyDepths, setHistoryDepths] = useState<[boolean, boolean]>([false, false]);
+  const previewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPreviewRef = useRef<string | null>(null);
 
   const display = useDisplaySettings();
   const { announce, announceAssertive } = useAnnounce();
@@ -366,6 +384,7 @@ export function App() {
   const showDocument = useCallback((path: string, fileContent: string) => {
     perfMark('render-start');
     setContent(fileContent);
+    editRef.current?.syncDocument(fileContent);
     // Measure render on next frame (after React commits the DOM)
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -398,6 +417,143 @@ export function App() {
     announce,
   });
   const { reset: resetHistory, goBack, goForward } = nav;
+
+  // The preview mirrors the editor buffer on a debounce, so a keystroke
+  // doesn't reparse the whole document; leaving or replacing the doc cancels
+  // whatever is pending so a stale mirror can't land on another file.
+  const onBufferChange = useCallback((text: string) => {
+    pendingPreviewRef.current = text;
+    if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
+    previewDebounceRef.current = setTimeout(() => {
+      previewDebounceRef.current = null;
+      const pending = pendingPreviewRef.current;
+      pendingPreviewRef.current = null;
+      if (pending !== null) setContent(pending);
+    }, 300);
+  }, []);
+
+  const confirmUnsaved = useCallback((fileName: string) =>
+    new Promise<DirtyChoice>((resolve) => {
+      setUnsavedPrompt({
+        kind: 'unsaved',
+        fileName,
+        resolve: (choice) => {
+          setUnsavedPrompt(null);
+          resolve(choice);
+        },
+      });
+    }), []);
+
+  const confirmOverwrite = useCallback((fileName: string) =>
+    new Promise<boolean>((resolve) => {
+      setUnsavedPrompt({
+        kind: 'overwrite',
+        fileName,
+        resolve: (choice) => {
+          setUnsavedPrompt(null);
+          resolve(choice === 'save');
+        },
+      });
+    }), []);
+
+  const edit = useEditMode({
+    filePath,
+    content: content ?? '',
+    onBufferChange,
+    writeFile: window.electronAPI.writeFile,
+    canWriteFile: window.electronAPI.canWriteFile,
+    confirmUnsaved,
+    confirmOverwrite,
+    toast: addToast,
+    announce,
+  });
+  editRef.current = edit;
+
+  // A pending mirror mustn't land on another document or after read mode is back.
+  useEffect(() => {
+    return () => {
+      if (previewDebounceRef.current) {
+        clearTimeout(previewDebounceRef.current);
+        previewDebounceRef.current = null;
+      }
+      pendingPreviewRef.current = null;
+    };
+  }, [filePath, edit.editMode]);
+
+  // Main's close guard reads this.
+  useEffect(() => {
+    window.electronAPI.setUnsaved(edit.dirty);
+  }, [edit.dirty]);
+
+  // "Save" in the native close dialog: the window stays open if the write fails.
+  useEffect(() => {
+    return window.electronAPI.onSaveAndClose(() => {
+      void editRef.current?.save().then((ok) => {
+        if (ok) window.electronAPI.confirmClose();
+      });
+    });
+  }, []);
+
+  const guardedGoBack = useCallback(() => editRef.current?.guardDirty(() => goBack()), [goBack]);
+  const guardedGoForward = useCallback(() => editRef.current?.guardDirty(() => goForward()), [goForward]);
+
+  // Everything that swaps the document goes through the dirty guard; the
+  // resolved value is false both for "couldn't read" and "cancelled", so the
+  // guard's own null marks the cancel for callers that set an error on false.
+  const navigateWithGuard = useCallback(
+    async (path: string, anchor?: string | null): Promise<boolean | null> => {
+      let result: boolean | null = null;
+      await edit.guardDirty(async () => {
+        result = await nav.navigateTo(path, anchor);
+      });
+      return result;
+    },
+    [edit.guardDirty, nav.navigateTo],
+  );
+
+  // Copy/export read the DOM, so land the pending mirror first.
+  const flushPreview = useCallback(() => {
+    if (!previewDebounceRef.current) return;
+    clearTimeout(previewDebounceRef.current);
+    previewDebounceRef.current = null;
+    const pending = pendingPreviewRef.current;
+    pendingPreviewRef.current = null;
+    if (pending !== null) flushSync(() => setContent(pending));
+  }, []);
+
+  const handleEditCommand = useCallback((command: EditCommand) => {
+    const view = editorViewRef.current;
+    const format = (fn: FormatFn) => {
+      if (view) applyFormat(view, fn);
+    };
+    switch (command.kind) {
+      case 'inline': format((t, s, e) => toggleInline(t, s, e, command.marker)); break;
+      case 'heading': format((t, s, e) => toggleHeading(t, s, e, command.level)); break;
+      case 'prefix': format((t, s, e) => togglePrefix(t, s, e, command.prefix)); break;
+      case 'block': format((t, s, e) => insertBlock(t, s, e, command.block)); break;
+      case 'link': format((t, s, e) => insertLink(t, s, e, command.image)); break;
+      case 'undo': if (view) editorCommands.undo(view); break;
+      case 'redo': if (view) editorCommands.redo(view); break;
+      case 'save': editRef.current?.save(); break;
+    }
+  }, []);
+
+  // Dragging the divider sizes the editor pane; the preview takes what's left.
+  const startDividerDrag = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const split = splitRef.current;
+    if (!split) return;
+    const rect = split.getBoundingClientRect();
+    const move = (ev: MouseEvent) => {
+      setSplitRatio(Math.min(0.8, Math.max(0.2, (ev.clientX - rect.left) / rect.width)));
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  }, []);
 
   // Tell main what this window shows (see useWindowState). While a restored
   // window is getting its scroll position back, report that position rather
@@ -444,6 +600,7 @@ export function App() {
           setSidebarVisible(false);
         }
         setContent(result.content);
+        editRef.current?.syncDocument(result.content);
         setFilePath(result.filePath);
         setFileDeleted(false);
         setFileError(null);
@@ -464,6 +621,7 @@ export function App() {
         }
         const fileContent = await window.electronAPI.readFile(first);
         setContent(fileContent);
+        editRef.current?.syncDocument(fileContent);
         setFilePath(first);
         setFileDeleted(false);
         setFileError(null);
@@ -475,6 +633,9 @@ export function App() {
     }
   }, [addToast, closeFind, resetHistory]);
 
+  // The Open dialog replaces the document: ask about unsaved edits first.
+  const openWithGuard = useCallback(() => editRef.current?.guardDirty(() => openHere()), [openHere]);
+
   const handleOpen = useCallback(async () => {
     const hasContent = content !== null || dirPath !== null;
     if (hasContent) {
@@ -485,8 +646,8 @@ export function App() {
       }
       return;
     }
-    await openHere();
-  }, [addToast, content, dirPath, openHere]);
+    await openWithGuard();
+  }, [addToast, content, dirPath, openWithGuard]);
 
   // ⌘-click in the sidebar, and Open in New Window in a file's menu.
   const handleOpenInNewWindow = useCallback(async (path: string) => {
@@ -498,14 +659,14 @@ export function App() {
   }, [addToast]);
 
   const handleFileSelect = useCallback(async (path: string) => {
-    const navigated = await nav.navigateTo(path);
-    if (!navigated) setFileError('Could not read the file.');
-  }, [nav.navigateTo]);
+    const navigated = await navigateWithGuard(path);
+    if (navigated === false) setFileError('Could not read the file.');
+  }, [navigateWithGuard]);
 
   const handleFileSelectWithQuery = useCallback(
     async (path: string, query: string, lineNumber?: number) => {
       if (path !== filePath) {
-        const navigated = await nav.navigateTo(path);
+        const navigated = await navigateWithGuard(path);
         if (!navigated) return;
       }
       requestAnimationFrame(() => {
@@ -514,7 +675,7 @@ export function App() {
         });
       });
     },
-    [filePath, applyHighlight, nav.navigateTo]
+    [filePath, applyHighlight, navigateWithGuard]
   );
 
   // Diagrams are re-rendered for print first; say so when that isn't instant.
@@ -523,15 +684,17 @@ export function App() {
   }, [addToast]);
 
   const handleExportPDF = useCallback(async () => {
+    flushPreview();
     announceDiagramPrep();
     const payload = await preparePrintPayload(contentRef.current, filePath, viewTheme);
     if (!payload) return;
     const result = await window.electronAPI.exportPDF(payload);
     if (result === 'saved') addToast('PDF exported', 'success');
     else if (result === 'failed') addToast('PDF export failed', 'error');
-  }, [addToast, announceDiagramPrep, filePath, viewTheme]);
+  }, [addToast, announceDiagramPrep, filePath, viewTheme, flushPreview]);
 
   const handlePrint = useCallback(async () => {
+    flushPreview();
     announceDiagramPrep();
     const payload = await preparePrintPayload(contentRef.current, filePath, viewTheme);
     if (!payload) return;
@@ -541,7 +704,7 @@ export function App() {
     } catch {
       addToast('Print failed', 'error');
     }
-  }, [addToast, announceDiagramPrep, filePath, viewTheme]);
+  }, [addToast, announceDiagramPrep, filePath, viewTheme, flushPreview]);
 
   const handleFileContextMenu = useCallback((e: React.MouseEvent, path: string) => {
     e.preventDefault();
@@ -549,17 +712,25 @@ export function App() {
   }, []);
 
   const handleCopyHTML = useCallback(async () => {
+    flushPreview();
     if (!contentRef.current) return;
     announceDiagramPrep();
     const html = await prepareCopyHtml(contentRef.current, viewTheme);
     if (await window.electronAPI.writeClipboardHTML(html)) addToast('Copied to clipboard', 'success');
     else addToast('Copy failed', 'error');
-  }, [addToast, announceDiagramPrep, viewTheme]);
+  }, [addToast, announceDiagramPrep, viewTheme, flushPreview]);
 
   useFileWatcher(filePath, {
     onChanged: async (path) => {
       try {
         const fileContent = await window.electronAPI.readFile(path);
+        // While editing, the hook decides: a clean buffer takes the reload,
+        // a dirty one just gets the conflict flag and keeps its text.
+        if (editRef.current?.editMode) {
+          editRef.current.onFileChanged(fileContent);
+          if (!editRef.current.dirty) addToast('File updated', 'info');
+          return;
+        }
         setContent(fileContent);
         setFileDeleted(false);
         setFileError(null);
@@ -569,6 +740,12 @@ export function App() {
       }
     },
     onDeleted: () => {
+      if (editRef.current?.dirty) {
+        // The buffer is the only copy left; keep it and say so.
+        addToast('File was deleted on disk — your edits are unsaved', 'warning');
+        announceAssertive('File was deleted on disk');
+        return;
+      }
       setFileDeleted(true);
       addToast('File was deleted', 'error');
       announceAssertive('File was deleted');
@@ -748,8 +925,10 @@ export function App() {
         case 'zoom-in': display.zoomIn(); break;
         case 'zoom-out': display.zoomOut(); break;
         case 'zoom-reset': display.resetZoom(); break;
-        case 'nav-back': goBack(); break;
-        case 'nav-forward': goForward(); break;
+        case 'nav-back': guardedGoBack(); break;
+        case 'nav-forward': guardedGoForward(); break;
+        case 'file-save': editRef.current?.save(); break;
+        case 'edit-toggle': editRef.current?.toggleEdit(); break;
         case 'toggle-sidebar': setSidebarVisible((v) => !v); break;
         case 'toggle-minimap': display.setMinimap(!display.minimap); break;
         case 'font-sans': display.setFontFamily('sans'); break;
@@ -769,59 +948,65 @@ export function App() {
     });
 
     const removeFileOpen = window.electronAPI.onFileOpen((path, fileContent) => {
-      closeFind();
-      // Opened into a window that's still restoring, it starts at the top,
-      // not at the restored file's position.
-      heldScrollRef.current = null;
-      // A file from outside the open folder replaces the folder; a file
-      // inside it keeps the sidebar, which highlights it.
-      const openFolder = dirPathRef.current;
-      if (openFolder !== null && !isInsideFolder(path, openFolder)) {
-        setDirEntries(null);
-        setDirPath(null);
-        setSidebarVisible(false);
-      }
-      setContent(fileContent);
-      setFilePath(path);
-      setFileDeleted(false);
-      setFileError(null);
-      resetHistory(path);
-      clearPendingWithMinTime();
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
-      }
+      void editRef.current?.guardDirty(() => {
+        closeFind();
+        // Opened into a window that's still restoring, it starts at the top,
+        // not at the restored file's position.
+        heldScrollRef.current = null;
+        // A file from outside the open folder replaces the folder; a file
+        // inside it keeps the sidebar, which highlights it.
+        const openFolder = dirPathRef.current;
+        if (openFolder !== null && !isInsideFolder(path, openFolder)) {
+          setDirEntries(null);
+          setDirPath(null);
+          setSidebarVisible(false);
+        }
+        setContent(fileContent);
+        editRef.current?.syncDocument(fileContent);
+        setFilePath(path);
+        setFileDeleted(false);
+        setFileError(null);
+        resetHistory(path);
+        clearPendingWithMinTime();
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+      });
     });
 
-    const removeDirOpen = window.electronAPI.onDirOpen(async (dirOpenPath, entries) => {
-      closeFind();
-      // Opened into a window that's still restoring, its first file starts at
-      // the top too.
-      heldScrollRef.current = null;
-      setDirEntries(entries);
-      setDirPath(dirOpenPath);
-      setSidebarVisible(true);
-      clearPendingWithMinTime();
-      const first = findFirstFile(entries);
-      if (!first) {
-        // Nothing to show: don't leave the previous document under the new sidebar.
-        setContent(null);
-        setFilePath(null);
-        setFileDeleted(false);
-        setFileError(null);
-        addToast('No Markdown files found in this directory', 'info');
-        return;
-      }
-      try {
-        const fileContent = await window.electronAPI.readFile(first);
-        setContent(fileContent);
-        setFilePath(first);
-        setFileDeleted(false);
-        setFileError(null);
-        resetHistory(first);
-        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-      } catch {
-        addToast('Failed to read file', 'error');
-      }
+    const removeDirOpen = window.electronAPI.onDirOpen((dirOpenPath, entries) => {
+      void editRef.current?.guardDirty(async () => {
+        closeFind();
+        // Opened into a window that's still restoring, its first file starts at
+        // the top too.
+        heldScrollRef.current = null;
+        setDirEntries(entries);
+        setDirPath(dirOpenPath);
+        setSidebarVisible(true);
+        clearPendingWithMinTime();
+        const first = findFirstFile(entries);
+        if (!first) {
+          // Nothing to show: don't leave the previous document under the new sidebar.
+          setContent(null);
+          setFilePath(null);
+          setFileDeleted(false);
+          setFileError(null);
+          addToast('No Markdown files found in this directory', 'info');
+          return;
+        }
+        try {
+          const fileContent = await window.electronAPI.readFile(first);
+          setContent(fileContent);
+          editRef.current?.syncDocument(fileContent);
+          setFilePath(first);
+          setFileDeleted(false);
+          setFileError(null);
+          resetHistory(first);
+          if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+        } catch {
+          addToast('Failed to read file', 'error');
+        }
+      });
     });
 
     const removeDropRejected = window.electronAPI.onDropRejected(({ unsupported, unreadable }) => {
@@ -830,19 +1015,22 @@ export function App() {
     });
 
     const removeRestore = window.electronAPI.onWindowRestore((state) => {
-      closeFind();
-      if (state.dirPath !== null && state.entries !== null) {
-        setDirEntries(state.entries);
-        setDirPath(state.dirPath);
-        setSidebarVisible(true);
-      }
-      heldScrollRef.current = state.scrollTop > 0 ? state.scrollTop : null;
-      setContent(state.content);
-      setFilePath(state.filePath);
-      setFileDeleted(false);
-      setFileError(null);
-      resetHistory(state.filePath);
-      clearPendingWithMinTime();
+      void editRef.current?.guardDirty(() => {
+        closeFind();
+        if (state.dirPath !== null && state.entries !== null) {
+          setDirEntries(state.entries);
+          setDirPath(state.dirPath);
+          setSidebarVisible(true);
+        }
+        heldScrollRef.current = state.scrollTop > 0 ? state.scrollTop : null;
+        setContent(state.content);
+        editRef.current?.syncDocument(state.content);
+        setFilePath(state.filePath);
+        setFileDeleted(false);
+        setFileError(null);
+        resetHistory(state.filePath);
+        clearPendingWithMinTime();
+      });
     });
 
     // Main holds what it sends this window until now: a message that arrives
@@ -851,22 +1039,22 @@ export function App() {
     window.electronAPI.reportReady();
 
     return () => { removeMenu(); removeFileOpen(); removeDirOpen(); removeDropRejected(); removeRestore(); };
-  }, [handleOpen, handleExportPDF, handlePrint, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, goBack, goForward]);
+  }, [handleOpen, handleExportPDF, handlePrint, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, guardedGoBack, guardedGoForward]);
 
   // Mouse back/forward buttons
   useEffect(() => {
     const handleMouseUp = (e: MouseEvent) => {
       if (e.button === 3) {
         e.preventDefault();
-        goBack();
+        guardedGoBack();
       } else if (e.button === 4) {
         e.preventDefault();
-        goForward();
+        guardedGoForward();
       }
     };
     window.addEventListener('mouseup', handleMouseUp);
     return () => window.removeEventListener('mouseup', handleMouseUp);
-  }, [goBack, goForward]);
+  }, [guardedGoBack, guardedGoForward]);
 
   // Welcome = nothing loaded at all. Once a folder or file is open, show toolbar.
   const isWelcome = content === null && dirEntries === null;
@@ -950,27 +1138,76 @@ export function App() {
             activeHeadingId={activeOutlineId}
             onHeadingSelect={handleOutlineSelect}
           />
-          <div className={`content-area${minimapVisible ? ' hide-scrollbar' : ''}`} ref={scrollContainerRef}>
-            <MarkdownView
-              ref={markdownViewRef}
-              content={content}
-              designTokens={designParsed?.tokens ?? null}
-              // Tokens read from CSS are still in the document's code blocks, so
-              // only show them where a section heading names them.
-              designAppendix={designParsed?.source !== 'css'}
-              colors={display.resolvedColors}
-              palette={palette}
-              contentWidth={display.contentWidth}
-              zoom={display.zoom}
-              filePath={filePath}
-              style={markdownStyle}
-              contentRef={contentRef}
-              highlight={highlight}
-              onMatchesChanged={handleMatchesChanged}
-              onNavigateFile={nav.navigateTo}
-              onNavigateAnchor={nav.navigateAnchor}
-            />
-          </div>
+          {edit.editMode && edit.layout !== 'preview' ? (
+            <div className="edit-split" ref={splitRef}>
+              <div
+                className="editor-pane"
+                style={edit.layout === 'split' ? { width: `${splitRatio * 100}%` } : undefined}
+              >
+                <EditorPane
+                  value={edit.buffer}
+                  onChange={edit.onChange}
+                  dark={display.resolvedAppearance === 'dark'}
+                  viewRef={editorViewRef}
+                  onHistory={(canUndo, canRedo) => setHistoryDepths([canUndo, canRedo])}
+                />
+              </div>
+              {edit.layout === 'split' && (
+                <div
+                  className="editor-divider"
+                  onMouseDown={startDividerDrag}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize editor"
+                />
+              )}
+              {edit.layout === 'split' && (
+              <div className={`content-area edit-preview${minimapVisible ? ' hide-scrollbar' : ''}`} ref={scrollContainerRef}>
+                <MarkdownView
+                  ref={markdownViewRef}
+                  content={content}
+                  designTokens={designParsed?.tokens ?? null}
+                  // Tokens read from CSS are still in the document's code blocks, so
+                  // only show them where a section heading names them.
+                  designAppendix={designParsed?.source !== 'css'}
+                  colors={display.resolvedColors}
+                  palette={palette}
+                  contentWidth={display.contentWidth}
+                  zoom={display.zoom}
+                  filePath={filePath}
+                  style={markdownStyle}
+                  contentRef={contentRef}
+                  highlight={highlight}
+                  onMatchesChanged={handleMatchesChanged}
+                  onNavigateFile={navigateWithGuard}
+                  onNavigateAnchor={nav.navigateAnchor}
+                />
+              </div>
+              )}
+            </div>
+          ) : (
+            <div className={`content-area${minimapVisible ? ' hide-scrollbar' : ''}`} ref={scrollContainerRef}>
+              <MarkdownView
+                ref={markdownViewRef}
+                content={content}
+                designTokens={designParsed?.tokens ?? null}
+                // Tokens read from CSS are still in the document's code blocks, so
+                // only show them where a section heading names them.
+                designAppendix={designParsed?.source !== 'css'}
+                colors={display.resolvedColors}
+                palette={palette}
+                contentWidth={display.contentWidth}
+                zoom={display.zoom}
+                filePath={filePath}
+                style={markdownStyle}
+                contentRef={contentRef}
+                highlight={highlight}
+                onMatchesChanged={handleMatchesChanged}
+                onNavigateFile={navigateWithGuard}
+                onNavigateAnchor={nav.navigateAnchor}
+              />
+            </div>
+          )}
           <Minimap
             visible={minimapVisible}
             contentRef={contentRef}
@@ -1032,8 +1269,21 @@ export function App() {
             hasContent={content !== null}
             canGoBack={nav.canGoBack}
             canGoForward={nav.canGoForward}
-            onBack={goBack}
-            onForward={goForward}
+            onBack={guardedGoBack}
+            onForward={guardedGoForward}
+            editMode={edit.editMode}
+            dirty={edit.dirty}
+            onToggleEdit={() => edit.toggleEdit()}
+          />
+        )}
+        {showToolbar && edit.editMode && (
+          <EditToolbar
+            layout={edit.layout}
+            onLayout={edit.setLayout}
+            onCommand={handleEditCommand}
+            dirty={edit.dirty}
+            canUndo={historyDepths[0]}
+            canRedo={historyDepths[1]}
           />
         )}
       </div>
@@ -1058,6 +1308,7 @@ export function App() {
         onToggleMinimap={display.setMinimap}
         onToggleOutline={display.setOutline}
       />
+      <UnsavedDialog prompt={unsavedPrompt} />
       <AboutDialog
         visible={aboutVisible}
         onClose={() => setAboutVisible(false)}

@@ -84,6 +84,37 @@ Key files:
 - `electron/src/renderer/App.tsx`
 - `electron/src/main/menu.ts`
 
+### Edit mode
+
+- Read mode stays the default; the toolbar pencil or View > Toggle Edit Mode
+  (`Cmd+E`) opens a side-by-side CodeMirror 6 source editor and live preview
+  (debounced ~300ms). Pane layout: split / editor / preview.
+- `file:write` and `file:can-write` reuse the `file:read` gate
+  (`isPathAllowed` + `isTextDocument`/`loadedFilePath`); writes are atomic and
+  preserve the file's permissions (`writeDocumentAtomic`). A file deleted on
+  disk is recreated by its next save.
+- Manual save only (`Cmd+S`, File > Save). Unsaved changes are guarded by an
+  in-app Save/Discard/Cancel dialog (navigation, sidebar picks, Open dialog,
+  file opens, restores) and by main's native dialog on window close
+  (`unsaved`/`closing` on the window record, `edit:set-unsaved`,
+  `edit:save-and-close`, `edit:close-confirmed`).
+- While dirty, the file watcher no longer reloads; the external change flags a
+  conflict and the next save asks before overwriting.
+- Spec and plan: `journal/2026-12-24-edit-mode-specs.md`.
+
+Key files:
+
+- `electron/src/renderer/hooks/useEditMode.ts`
+- `electron/src/renderer/lib/markdown-edits.ts`
+- `electron/src/renderer/components/EditorPane.tsx`
+- `electron/src/renderer/components/EditToolbar.tsx`
+- `electron/src/renderer/components/UnsavedDialog.tsx`
+- `electron/src/renderer/App.tsx`
+- `electron/src/main/ipc-handlers.ts`
+- `electron/src/main/atomic-write.ts`
+- `electron/src/main/windows.ts`
+- `electron/src/main/menu.ts`
+
 ### Contributor dependency setup
 
 - The fork carries dependency/version and override changes for local contributor

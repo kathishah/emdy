@@ -68,6 +68,19 @@ function read(filePath: unknown, sender = 1): Promise<string> {
   return Promise.resolve(handler({ sender: { id: sender } }, filePath)) as Promise<string>;
 }
 
+// file:write and file:can-write, as the editor's save and the edit toggle use
+// them.
+function save(filePath: unknown, content: unknown, sender = 1): Promise<void> {
+  const handler = handlers.get('file:write');
+  if (!handler) throw new Error('file:write is not registered');
+  return Promise.resolve(handler({ sender: { id: sender } }, filePath, content)) as Promise<void>;
+}
+function canWrite(filePath: unknown, sender = 1): Promise<boolean> {
+  const handler = handlers.get('file:can-write');
+  if (!handler) throw new Error('file:can-write is not registered');
+  return Promise.resolve(handler({ sender: { id: sender } }, filePath)) as Promise<boolean>;
+}
+
 // A slow drive, as in search.test.ts: every read takes a few milliseconds, and
 // `third` settles when the third read starts.
 function slowReads(): { count: () => number; third: Promise<void> } {
@@ -181,6 +194,70 @@ describe('file:read', () => {
     fs.writeFileSync(notes, '# Notes\n');
     loadedFiles.set(1, notes);
     await expect(read(notes, 1)).rejects.toThrow('Access denied');
+  });
+});
+
+describe('file:write', () => {
+  it('writes a document inside the opened folders, keeping its permissions', async () => {
+    const notes = write('notes.md', '# Notes\n');
+    fs.chmodSync(notes, 0o640);
+    await save(notes, '# Changed\n');
+    expect(fs.readFileSync(notes, 'utf-8')).toBe('# Changed\n');
+    expect(fs.statSync(notes).mode & 0o777).toBe(0o640);
+    // Nothing temporary is left behind.
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('refuses files outside the opened folders', async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'emdy-ipc-outside-')));
+    onTestFinished(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const secret = path.join(outside, 'secret.md');
+    fs.writeFileSync(secret, 'safe\n');
+    await expect(save(secret, 'changed')).rejects.toThrow('Access denied');
+    expect(fs.readFileSync(secret, 'utf-8')).toBe('safe\n');
+  });
+
+  it('refuses non-text files inside the opened folders, and writes the file main sent the window', async () => {
+    const env = write('.env', 'KEY=1\n');
+    await expect(save(env, 'KEY=2')).rejects.toThrow('Access denied');
+    const notes = write('notes.mkd', '# Notes\n');
+    loadedFiles.set(1, notes);
+    await save(notes, '# Edited\n');
+    expect(fs.readFileSync(notes, 'utf-8')).toBe('# Edited\n');
+    await expect(save(notes, '# Sneaky\n', 2)).rejects.toThrow('Access denied');
+  });
+
+  it('recreates a deleted file and refuses bad arguments', async () => {
+    const gone = path.join(dir, 'gone.md');
+    await save(gone, '# Back\n');
+    expect(fs.readFileSync(gone, 'utf-8')).toBe('# Back\n');
+    const notes = write('notes.md', '# Notes\n');
+    await expect(save(notes, undefined)).rejects.toThrow('Invalid argument');
+    expect(fs.readFileSync(notes, 'utf-8')).toBe('# Notes\n');
+  });
+});
+
+describe('file:can-write', () => {
+  it('is true for a writable document in the opened folders', async () => {
+    const notes = write('notes.md', '# Notes\n');
+    expect(await canWrite(notes)).toBe(true);
+  });
+
+  it('is false for a read-only document', async () => {
+    const notes = write('locked.md', '# Locked\n');
+    fs.chmodSync(notes, 0o444);
+    expect(await canWrite(notes)).toBe(false);
+  });
+
+  it('is false for files outside the opened folders, non-text files, and missing files', async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'emdy-ipc-outside-')));
+    onTestFinished(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const secret = path.join(outside, 'secret.md');
+    fs.writeFileSync(secret, 'safe\n');
+    expect(await canWrite(secret)).toBe(false);
+    expect(await canWrite(write('.env', 'KEY=1\n'))).toBe(false);
+    expect(await canWrite(path.join(dir, 'gone.md'))).toBe(false);
+    expect(await canWrite(42)).toBe(false);
   });
 });
 

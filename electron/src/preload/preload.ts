@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openFileDialog: () => ipcRenderer.invoke('file:open-dialog'),
   openDirDialog: () => ipcRenderer.invoke('dir:open-dialog'),
   readFile: (filePath: string) => ipcRenderer.invoke('file:read', filePath),
+  writeFile: (filePath: string, content: string) => ipcRenderer.invoke('file:write', filePath, content),
+  canWriteFile: (filePath: string) => ipcRenderer.invoke('file:can-write', filePath),
   scanDirectory: (dirPath: string) => ipcRenderer.invoke('dir:scan', dirPath),
 
   // File watching
@@ -97,6 +99,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Menu state
   setMenuHasFile: (hasFile: boolean) => ipcRenderer.invoke('menu:set-has-file', hasFile),
+
+  // Edit mode: the close guard asks main; the save-then-close reply comes back here.
+  setUnsaved: (unsaved: boolean) => ipcRenderer.invoke('edit:set-unsaved', unsaved),
+  confirmClose: () => ipcRenderer.invoke('edit:close-confirmed'),
+  onSaveAndClose: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('edit:save-and-close', handler);
+    return () => ipcRenderer.removeListener('edit:save-and-close', handler);
+  },
 
   // What this window shows, for routing and session restore
   reportWindowState: (state: { filePath: string | null; dirPath: string | null; scrollTop: number }) =>

@@ -1,11 +1,12 @@
 import { app, ipcMain, dialog, BrowserWindow, shell } from 'electron';
-import { realpathSync } from 'node:fs';
+import { realpathSync, constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { nudgeTrackFileOpen } from './settings-store';
 import { addAllowedRoot, isPathAllowed } from './allowed-paths';
 import { noteRecent, recentPaths } from './recents';
 import { readTextFile } from './read-text';
+import { writeDocumentAtomic } from './atomic-write';
 import { scanDirectory } from './scan-directory';
 import { registerSearch, searchFiles } from './search';
 import { isTextDocument } from '../shared/paths';
@@ -94,6 +95,41 @@ export function registerFileHandlers() {
     if (!isTextDocument(realPath) && filePath !== loadedFilePath(event.sender)) throw new Error('Access denied');
     nudgeTrackFileOpen();
     return readTextFile(realPath);
+  });
+
+  // Edit mode writes through the same gate reads use: Markdown or plain text
+  // inside the opened folders, or the file main itself handed the window.
+  ipcMain.handle('file:write', async (event, filePath: string, content: string) => {
+    if (typeof filePath !== 'string' || typeof content !== 'string') throw new Error('Invalid argument');
+    // A file deleted on disk mid-edit is recreated by its next save, so a
+    // missing target resolves to the path itself rather than failing.
+    let realPath: string;
+    try {
+      realPath = realpathSync(filePath);
+    } catch {
+      realPath = path.resolve(filePath);
+    }
+    if (!isPathAllowed(realPath)) throw new Error('Access denied');
+    if (!isTextDocument(realPath) && filePath !== loadedFilePath(event.sender)) throw new Error('Access denied');
+    writeDocumentAtomic(realPath, content);
+  });
+
+  ipcMain.handle('file:can-write', async (event, filePath: string) => {
+    if (typeof filePath !== 'string') return false;
+    let realPath: string;
+    try {
+      realPath = realpathSync(filePath);
+    } catch {
+      return false;
+    }
+    if (!isPathAllowed(realPath)) return false;
+    if (!isTextDocument(realPath) && filePath !== loadedFilePath(event.sender)) return false;
+    try {
+      await fs.access(realPath, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   ipcMain.handle('dir:open-dialog', async (event) => {

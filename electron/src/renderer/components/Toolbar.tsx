@@ -15,6 +15,7 @@ import {
   ChevronsLeftRight,
   ChevronLeft,
   ChevronRight,
+  Pencil,
 } from 'lucide-react';
 import type { FontFamily, ContentWidth } from '../lib/types';
 
@@ -50,6 +51,9 @@ interface ToolbarProps {
   canGoForward: boolean;
   onBack: () => void;
   onForward: () => void;
+  editMode: boolean;
+  dirty: boolean;
+  onToggleEdit: () => void;
 }
 
 const fonts: { value: FontFamily; label: string; family: string }[] = [
@@ -87,6 +91,9 @@ export function Toolbar({
   canGoForward,
   onBack,
   onForward,
+  editMode,
+  dirty,
+  onToggleEdit,
 }: ToolbarProps) {
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -232,6 +239,7 @@ export function Toolbar({
             onContextMenu={(e) => onFileContextMenu(e, filePath)}
           >
             {fileName}
+            {dirty && <span className="toolbar-dirty-dot" aria-label="Unsaved changes" title="Unsaved changes" />}
           </span>
         )}
       </div>
@@ -331,6 +339,18 @@ export function Toolbar({
             {/* Settings */}
             <button className="toolbar-btn" onClick={onOpenSettings} data-tooltip="Settings" aria-label="Settings" data-toolbar-btn>
               <Settings {...ICON} />
+            </button>
+
+            {/* Edit mode */}
+            <button
+              className={`toolbar-btn${editMode ? ' on' : ''}`}
+              onClick={onToggleEdit}
+              data-tooltip={editMode ? 'Done editing  ⌘E' : 'Edit  ⌘E'}
+              aria-label={editMode ? 'Done editing' : 'Edit'}
+              aria-pressed={editMode}
+              data-toolbar-btn
+            >
+              <Pencil {...ICON} />
             </button>
 
             {hasOutline && (

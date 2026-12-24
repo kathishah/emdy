@@ -2,7 +2,7 @@
 // shows: a file from the Dock, Finder or Open Recent goes to a window that's
 // still on the welcome screen, and the windows open at quit come back at the
 // next launch.
-import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, screen } from 'electron';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -50,6 +50,10 @@ interface WindowRecord {
   claimed: boolean;
   /** Its page shows a file, so the menu lists Edit, Export and Print while it has focus. */
   hasFile: boolean;
+  /** Its page's editor holds unsaved changes; closing asks what to do with them. */
+  unsaved: boolean;
+  /** Set once the close is approved (Don't Save, or the page finished saving). */
+  closing: boolean;
   lastFocusedAt: number;
 }
 
@@ -113,6 +117,8 @@ export function createAppWindow(options: { bounds?: Rect | null; pending?: boole
     queued: [],
     claimed: false,
     hasFile: false,
+    unsaved: false,
+    closing: false,
     lastFocusedAt: Date.now(),
   };
   records.set(wcId, record);
@@ -139,6 +145,12 @@ export function createAppWindow(options: { bounds?: Rect | null; pending?: boole
   });
   win.on('moved', scheduleSave);
   win.on('resized', scheduleSave);
+  // Unsaved edits hold the close for a native Save / Don't Save / Cancel.
+  win.on('close', (event) => {
+    if (record.closing || !record.unsaved) return;
+    event.preventDefault();
+    void confirmUnsavedClose(record);
+  });
   win.on('closed', () => {
     if (quitting) return;
     records.delete(wcId);
@@ -169,6 +181,44 @@ function nextWindowBounds(): Rect | null {
 
 function recordFor(win: BrowserWindow): WindowRecord | undefined {
   return win.isDestroyed() ? undefined : records.get(win.webContents.id);
+}
+
+// The close asks the person what happens to unsaved edits. "Save" hands off
+// to the page: it writes through file:write, then confirms the close, so a
+// failed save keeps the window open on its own.
+async function confirmUnsavedClose(record: WindowRecord) {
+  const { win } = record;
+  const name = record.filePath ? path.basename(record.filePath) : 'document';
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    message: `You have unsaved changes to ${name}.`,
+    detail: 'Your changes will be lost if you close without saving.',
+    buttons: ['Save', "Don't Save", 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  if (win.isDestroyed() || response === 2) return;
+  if (response === 1) {
+    record.closing = true;
+    win.close();
+    return;
+  }
+  sendWhenReady(record, 'edit:save-and-close');
+}
+
+/** The page reports its editor's dirty state; the close guard reads it. */
+export function setWindowUnsaved(sender: Electron.WebContents, unsaved: boolean) {
+  const record = records.get(sender.id);
+  if (record) record.unsaved = unsaved;
+}
+
+/** The page finished saving (or is done with its buffer); let the close through. */
+export function confirmWindowClose(sender: Electron.WebContents) {
+  const record = records.get(sender.id);
+  if (!record || record.win.isDestroyed()) return;
+  record.unsaved = false;
+  record.closing = true;
+  record.win.close();
 }
 
 // A message that reaches the page before its listeners are registered is lost.
