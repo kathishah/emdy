@@ -1555,7 +1555,10 @@ input:focus:not(:focus-visible),
 }
 
 .code-block-wrapper::-webkit-scrollbar { width: 0; height: 0; }
-.mermaid-block::-webkit-scrollbar { width: 0; height: 0; }
+/* A zoomed diagram outgrows the column; the horizontal scrollbar stays visible. */
+.mermaid-block::-webkit-scrollbar { width: 0; height: 8px; }
+.mermaid-block::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.mermaid-block::-webkit-scrollbar-track { background: transparent; }
 .markdown-body pre::-webkit-scrollbar { width: 0; height: 0; }
 
 .code-block-copy {

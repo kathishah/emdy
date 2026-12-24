@@ -131,10 +131,14 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
           key={result.id}
           className="mermaid-diagram"
           // Width in em so the diagram scales with zoom like the text around
-          // it; past the column width the block scrolls horizontally. The font
-          // is the one Mermaid measured the labels in.
+          // it. Capped at the column's zoom-1 width, so a diagram fits the
+          // window without scrolling at 100% and genuinely grows past it at
+          // higher zoom, where the block scrolls horizontally. The font is the
+          // one Mermaid measured the labels in.
           style={{
-            ...(result.width > 0 ? { width: `${result.width / DIAGRAM_FONT_SIZE}em` } : {}),
+            ...(result.width > 0
+              ? { width: `${Math.min(result.width, columnWidth ?? result.width) / DIAGRAM_FONT_SIZE}em` }
+              : {}),
             ...(result.authored ? { fontFamily: result.fontFamily } : {}),
           }}
           onClick={handleDiagramClick}
