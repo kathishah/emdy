@@ -12,6 +12,8 @@ interface UpdateDialogProps {
   visible: boolean;
   onClose: () => void;
   readyVersion?: { version: string; notes: string | null } | null;
+  /** Changes with each Check for Updates… pick, so a pick while the dialog is open asks main again. */
+  checkRequest?: number;
 }
 
 type NotesBlock =
@@ -60,13 +62,15 @@ function UpdateNotes({ notes }: { notes: string }) {
   );
 }
 
-export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogProps) {
+export function UpdateDialog({ visible, onClose, readyVersion, checkRequest }: UpdateDialogProps) {
   const { mounted, active } = useTransition(visible);
   const modalRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<DialogState>('checking');
   const [currentVersion, setCurrentVersion] = useState('');
   const [skippedVersion, setSkippedVersion] = useState<string | null>(null);
-  useFocusTrap(modalRef, visible);
+  // Restart to Update found no downloaded update in main to install.
+  const [staleReady, setStaleReady] = useState(false);
+  useFocusTrap(modalRef, visible && mounted, onClose);
 
   useEffect(() => {
     if (!visible) return;
@@ -74,6 +78,7 @@ export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogPro
     let removeStatus: (() => void) | undefined;
     let removeReady: (() => void) | undefined;
 
+    setStaleReady(false);
     window.electronAPI.getAppVersion().then(setCurrentVersion);
     window.electronAPI.getSkippedVersion().then(setSkippedVersion);
 
@@ -100,7 +105,16 @@ export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogPro
     }
 
     return () => { removeStatus?.(); removeReady?.(); };
-  }, [visible, readyVersion]);
+  }, [visible, readyVersion, checkRequest]);
+
+  useEffect(() => {
+    if (visible && mounted && modalRef.current) {
+      // Close, not Restart to Update: the dialog can open unasked while
+      // someone is typing, and a Space or Return would restart the app.
+      const firstFocusable = modalRef.current.querySelector<HTMLElement>('button, [href], input');
+      firstFocusable?.focus();
+    }
+  }, [visible, mounted]);
 
   if (!mounted) return null;
 
@@ -114,7 +128,13 @@ export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogPro
         aria-modal="true"
         aria-labelledby="update-modal-title"
       >
-        <button className="settings-close about-close" onClick={onClose} aria-label="Close">
+        <button
+          className="settings-close about-close"
+          onClick={onClose}
+          aria-label="Close"
+          data-tooltip="Close"
+          data-tooltip-placement="end"
+        >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M2 2l10 10M12 2L2 12" />
           </svg>
@@ -129,6 +149,7 @@ export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogPro
         {state === 'error' && (
           <p className="update-message">Could not check for updates. Check your internet connection.</p>
         )}
+        {staleReady && <p className="update-message">The update isn't ready to install yet. Check for Updates again.</p>}
         {typeof state === 'object' && (
           <>
             <p className="update-message">Emdy {state.version} is ready to install. You have {currentVersion}.</p>
@@ -136,7 +157,10 @@ export function UpdateDialog({ visible, onClose, readyVersion }: UpdateDialogPro
             <div className={`update-actions${skippedVersion === state.version ? ' single' : ''}`}>
               <button
                 className="update-download-btn"
-                onClick={() => window.electronAPI.installUpdate()}
+                onClick={async () => {
+                  const ok = await window.electronAPI.installUpdate();
+                  if (!ok) setStaleReady(true);
+                }}
               >
                 Restart to Update
               </button>

@@ -38,6 +38,9 @@ const config: ForgeConfig = {
     asar: true,
     name: 'Emdy',
     icon: path.resolve(__dirname, 'src/main/emdy'),
+    // Signing and notarization need the user's Apple credentials; without them
+    // a local `npm run package` produces an unsigned build for testing. CI
+    // checks the secrets exist before it builds, so a release can't ship unsigned.
     ...getMacReleaseConfig(),
     extendInfo: {
       CFBundleDocumentTypes: [
@@ -108,6 +111,7 @@ const config: ForgeConfig = {
       [FuseV1Options.EnableNodeCliInspectArguments]: false,
       [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
       [FuseV1Options.OnlyLoadAppFromAsar]: true,
+      [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
     }),
   ],
 };

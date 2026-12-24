@@ -8,7 +8,8 @@ integrations.
 
 ### Fluid wide reading width
 
-- The app defaults to `contentWidth: 'wide'`.
+- The app defaults to `contentWidth: 'wide'` (the default lives in
+  `settings-schema.ts` since upstream v1.8).
 - Legacy saved values from earlier fork builds (`narrow` and `medium`) are
   migrated to `wide`.
 - `default` remains a fixed reading column.
@@ -18,7 +19,7 @@ integrations.
 
 Key files:
 
-- `electron/src/main/settings-store.ts`
+- `electron/src/main/settings-schema.ts`
 - `electron/src/renderer/hooks/useDisplaySettings.ts`
 - `electron/src/renderer/App.tsx`
 - `electron/src/renderer/components/Minimap.tsx`
@@ -41,17 +42,20 @@ Key files:
 
 ### File-opening behavior
 
-- Renderer readiness is signaled through `renderer:ready`.
-- Startup, Finder, and CLI file opens are queued until the renderer is ready.
+- Single-instance lock plus CLI argv file opening (`getCliOpenPath`,
+  `second-instance`) are fork-only; upstream covers the rest through
+  `windows.ts`.
+- Renderer readiness is signaled through upstream's `window:ready`; queued
+  opens live in `windows.ts` (`sendWhenReady`).
 - After a file or folder is already open, additional OS/CLI opens are routed to
-  new windows.
+  new windows (upstream `openFromOutside`).
 - New windows show a short pending/loading state while their initial path is
   delivered.
 
 Key files:
 
 - `electron/src/main/index.ts`
-- `electron/src/main/ipc-handlers.ts`
+- `electron/src/main/windows.ts`
 - `electron/src/preload/preload.ts`
 - `electron/src/renderer/App.tsx`
 - `electron/src/renderer/lib/types.ts`

@@ -1,16 +1,32 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, systemPreferences, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, ipcMain, protocol, net, session, systemPreferences, shell } from 'electron';
 import path from 'node:path';
-import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
-import { registerFileHandlers, scanDirectory, openPathInNewWindow } from './ipc-handlers';
+import { registerFileHandlers } from './ipc-handlers';
 import { registerSettingsHandlers, registerNudgeHandlers, nudgeTrackAppLaunch } from './settings-store';
 import { registerFileWatcher } from './file-watcher';
 import { registerExportHandlers } from './pdf-export';
 import { buildMenu } from './menu';
-import { addAllowedRoot, isPathAllowed, hardenWindow } from './allowed-paths';
+import { isPathAllowed } from './allowed-paths';
+import { APP_CSP, serveAppFile } from './app-protocol';
+import { localFilePathFromUrl } from './local-file';
 import { setupAutoUpdater, registerAutoUpdaterIPC } from './auto-updater';
-import { getWindowBackgroundColor } from './window-theme';
+import {
+  registerWindowHandlers,
+  startWindows,
+  openFromOutside,
+  handleActivate,
+  lastFocusedWindow,
+  prepareForQuit,
+  prepareForUpdateRestart,
+  cancelQuit,
+  sendMenuEventWithoutWindow,
+  sendWhenReadyTo,
+  focusedWindowHasFile,
+  onWindowFocus,
+  setWindowHasFile,
+} from './windows';
+import { clearRecents, forgetRecent, onRecentsChange, recentPaths } from './recents';
 
 if (started) {
   app.quit();
@@ -20,11 +36,9 @@ if (started) {
 // Emdy stores nothing sensitive in web storage, so encrypted storage is unnecessary.
 app.commandLine.appendSwitch('use-mock-keychain');
 
-let mainWindow: BrowserWindow | null = null;
-let pendingFilePath: string | null = null;
-let hasOpenedAnyPath = false;
-const rendererReadyContents = new Set<number>();
-const queuedOpenPaths = new Map<number, string>();
+// Files and folders Emdy was launched with (double-click, Dock drop, Open
+// With, CLI args) arrive before ready and wait here for startWindows.
+const launchPaths: string[] = [];
 
 function getCliOpenPath(argv: string[]): string | null {
   const args = process.defaultApp ? argv.slice(2) : argv.slice(1);
@@ -33,119 +47,28 @@ function getCliOpenPath(argv: string[]): string | null {
   return path.resolve(candidate);
 }
 
-async function openPathInWindow(win: BrowserWindow, filePath: string) {
-  const stat = await fs.stat(filePath);
-  if (stat.isDirectory()) {
-    addAllowedRoot(filePath);
-    const entries = await scanDirectory(filePath);
-    win.webContents.send('dir:open', filePath, entries);
-  } else {
-    addAllowedRoot(path.dirname(filePath));
-    const content = await fs.readFile(filePath, 'utf-8');
-    win.webContents.send('file:open', filePath, content);
-    app.addRecentDocument(filePath);
-  }
-  hasOpenedAnyPath = true;
-}
-
-async function flushQueuedPath(win: BrowserWindow) {
-  const queuedPath = queuedOpenPaths.get(win.webContents.id);
-  if (!queuedPath) return;
-  queuedOpenPaths.delete(win.webContents.id);
-  await openPathInWindow(win, queuedPath);
-}
-
-async function queueOrOpenPath(filePath: string) {
-  const resolvedPath = path.resolve(filePath);
-  const win = mainWindow || BrowserWindow.getAllWindows()[0];
-  if (!win) {
-    pendingFilePath = resolvedPath;
-    return;
-  }
-
-  if (rendererReadyContents.has(win.webContents.id) && !win.webContents.isLoading()) {
-    await openPathInWindow(win, resolvedPath);
-  } else {
-    queuedOpenPaths.set(win.webContents.id, resolvedPath);
-  }
-}
-
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
   app.quit();
 }
 
-pendingFilePath = getCliOpenPath(process.argv);
+const cliOpenPath = getCliOpenPath(process.argv);
+if (cliOpenPath) launchPaths.push(cliOpenPath);
 
-const createWindow = () => {
-  mainWindow = new BrowserWindow({
-    width: 1000,
-    height: 700,
-    minWidth: 600,
-    minHeight: 400,
-    show: false,
-    backgroundColor: getWindowBackgroundColor(),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 16 },
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  const win = mainWindow;
-  const webContentsId = win.webContents.id;
-
-  win.once('ready-to-show', () => {
-    win.show();
-  });
-
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    win.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  } else {
-    win.loadFile(
-      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    );
-  }
-
-  hardenWindow(win);
-  rendererReadyContents.delete(webContentsId);
-
-  if (pendingFilePath) {
-    queuedOpenPaths.set(webContentsId, pendingFilePath);
-    pendingFilePath = null;
-  }
-
-  win.on('closed', () => {
-    rendererReadyContents.delete(webContentsId);
-    queuedOpenPaths.delete(webContentsId);
-    if (mainWindow === win) {
-      mainWindow = null;
-    }
-  });
-};
-
-app.on('second-instance', async (_event, argv) => {
+app.on('second-instance', (_event, argv) => {
   const cliPath = getCliOpenPath(argv);
   if (!cliPath) return;
 
-  const win = mainWindow || BrowserWindow.getAllWindows()[0];
+  const win = BrowserWindow.getFocusedWindow() ?? lastFocusedWindow();
   if (win) {
     if (win.isMinimized()) win.restore();
     win.focus();
   }
 
-  try {
-    if (hasOpenedAnyPath) {
-      await openPathInNewWindow(cliPath);
-    } else {
-      await queueOrOpenPath(cliPath);
-    }
-  } catch {
+  openFromOutside(cliPath).catch(() => {
     // Ignore invalid path arguments
-  }
+  });
 });
 
 ipcMain.handle('window:toggle-maximize', (event) => {
@@ -155,20 +78,9 @@ ipcMain.handle('window:toggle-maximize', (event) => {
   else win.maximize();
 });
 
-ipcMain.on('renderer:ready', async (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) return;
-
-  rendererReadyContents.add(event.sender.id);
-
-  try {
-    await flushQueuedPath(win);
-  } catch {
-    // Ignore unreadable startup paths
-  }
-});
 
 registerFileHandlers();
+registerWindowHandlers();
 registerSettingsHandlers();
 registerFileWatcher();
 registerExportHandlers();
@@ -188,27 +100,46 @@ ipcMain.handle('app:open-external', (_event, url: string) => {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      shell.openExternal(url);
+      shell.openExternal(parsed.href);
     }
   } catch {
     // Invalid URL — ignore
   }
 });
 
-// Register protocol to serve local files for markdown images
+// Register protocols: local-file serves the images in Markdown files, app the
+// packaged renderer (secure, so the page keeps navigator.clipboard).
 protocol.registerSchemesAsPrivileged([
   { scheme: 'local-file', privileges: { supportFetchAPI: true, standard: true } },
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
 app.on('ready', () => {
+  // Electron would approve every permission a page asks for. Emdy's pages need
+  // one: clipboard-sanitized-write, which navigator.clipboard.writeText uses
+  // for the Copy buttons on code blocks and diagrams. Camera, microphone,
+  // location, notifications and the rest are refused.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+    callback(permission === 'clipboard-sanitized-write'),
+  );
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
+
+  // Images next to an open file. The renderer builds these URLs (image-url.ts);
+  // anything else, or anything outside an opened folder, is refused.
   protocol.handle('local-file', (request) => {
-    const parsed = new URL(request.url);
-    const resolved = path.resolve(decodeURIComponent(parsed.pathname));
-    if (!isPathAllowed(resolved)) {
+    const filePath = localFilePathFromUrl(request.url);
+    if (!filePath || !isPathAllowed(filePath)) {
       return new Response('Forbidden', { status: 403 });
     }
-    return net.fetch(pathToFileURL(resolved).href);
+    return net.fetch(pathToFileURL(filePath).href);
   });
+
+  // The packaged renderer. Served from a scheme of its own so file:// (and the
+  // extra privileges Electron grants it) stays out of the renderer entirely.
+  if (!MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    const rendererDir = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
+    protocol.handle('app', (request) => serveAppFile(request.url, rendererDir));
+  }
 
   // Content Security Policy — only applied in production (Vite HMR needs looser policy)
   if (!MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -216,17 +147,21 @@ app.on('ready', () => {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
-          'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' local-file: data:; font-src 'self'; connect-src 'self' https://emdyapp.com; object-src 'none'; base-uri 'self'; form-action 'none'",
-          ],
+          'Content-Security-Policy': [APP_CSP],
         },
       });
     });
   }
 
-  createWindow();
+  void startWindows(launchPaths);
   nudgeTrackAppLaunch();
-  buildMenu(sendMenuEvent);
+  // Until Emdy sets its menu, Electron's default one is up, with Reload and
+  // Toggle Developer Tools. So it goes in now, and again once the recent
+  // paths have been checked.
+  buildMenu(sendMenuEvent, focusedWindowHasFile(), { paths: [], open: openRecent, clear: clearRecents });
+  void rebuildMenu();
+  onRecentsChange(rebuildMenu);
+  onWindowFocus(rebuildMenu);
   setupAutoUpdater();
 
   // Forward system accent color changes to renderer (macOS)
@@ -246,40 +181,62 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
-});
+app.on('activate', handleActivate);
 
-// Handle opening files/directories via OS (double-click, drag to dock, Open Recent)
-app.on('open-file', async (event, filePath) => {
+// Save the open windows before quitting. An update restart closes the windows
+// before before-quit fires, so it needs its own hook. If Squirrel then fails
+// to install the update, Emdy keeps running and the restart is called off.
+// Electron retries a failed install the next time the last window closes, so
+// ⌘W can restart Emdy into the update, and cancelQuit must be safe to run again.
+app.on('before-quit', prepareForQuit);
+autoUpdater.on('before-quit-for-update', prepareForUpdateRestart);
+autoUpdater.on('error', cancelQuit);
+
+// Opening files and folders from outside Emdy: double-click, Dock drop, Open
+// With, the Dock icon's recent list.
+app.on('open-file', (event, filePath) => {
   event.preventDefault();
-  try {
-    if (hasOpenedAnyPath) {
-      await openPathInNewWindow(filePath);
-    } else {
-      await queueOrOpenPath(filePath);
-    }
-  } catch {
+  if (!app.isReady()) {
+    launchPaths.push(filePath);
+    return;
+  }
+  openFromOutside(filePath).catch(() => {
     // File/directory can't be read
-  }
+  });
 });
 
-let hasFileOpen = false;
-
-ipcMain.handle('menu:set-has-file', (_event, hasFile: unknown) => {
-  const value = Boolean(hasFile);
-  if (value) hasOpenedAnyPath = true;
-  if (value !== hasFileOpen) {
-    hasFileOpen = value;
-    buildMenu(sendMenuEvent, hasFileOpen);
-  }
+ipcMain.handle('menu:set-has-file', (event, hasFile: unknown) => {
+  setWindowHasFile(event.sender, Boolean(hasFile));
+  void rebuildMenu();
 });
+
+// The menu describes the focused window, so it's rebuilt when focus moves or a
+// window closes. Rebuilds wait on the recent paths' checks and can finish out
+// of order (focus A, B, then A again), so only the latest one builds, with the
+// window that has focus by then.
+let lastMenuSignature = '';
+let menuRun = 0;
+async function rebuildMenu() {
+  const run = ++menuRun;
+  const paths = await recentPaths();
+  if (run !== menuRun) return;
+  const hasFile = focusedWindowHasFile();
+  const signature = `${hasFile}|${paths.join('\n')}`;
+  if (signature === lastMenuSignature) return;
+  lastMenuSignature = signature;
+  buildMenu(sendMenuEvent, hasFile, { paths, open: openRecent, clear: clearRecents });
+}
+
+// An entry that no longer opens (moved, deleted, unreadable) drops off the list.
+function openRecent(filePath: string) {
+  openFromOutside(filePath).catch(() => forgetRecent(filePath));
+}
 
 function sendMenuEvent(event: string) {
-  const win = BrowserWindow.getFocusedWindow() || mainWindow;
+  const win = BrowserWindow.getFocusedWindow() ?? lastFocusedWindow();
   if (win && !win.isDestroyed()) {
-    win.webContents.send('menu:event', event);
+    sendWhenReadyTo(win.webContents, 'menu:event', event);
+  } else {
+    sendMenuEventWithoutWindow(event);
   }
 }

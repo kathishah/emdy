@@ -1,7 +1,7 @@
 {
   "name": "emdy-electron",
   "productName": "Emdy",
-  "version": "1.5.0",
+  "version": "1.9.1",
   "description": "Open source markdown reader for macOS",
   "main": ".vite/build/index.js",
   "private": true,
@@ -21,6 +21,9 @@
     "email": "ghaida@users.noreply.github.com"
   },
   "license": "GPL-3.0-only",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
   "devDependencies": {
     "@electron-forge/cli": "^7.11.1",
     "@electron-forge/maker-deb": "^7.11.1",
@@ -44,7 +47,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "@vitest/ui": "^4.1.4",
     "autoprefixer": "^10.4.27",
-    "electron": "41.2.0",
+    "electron": "44.7.2",
     "eslint": "^8.57.1",
     "eslint-plugin-import": "^2.32.0",
     "jsdom": "^29.0.2",
@@ -58,12 +61,15 @@
     "chokidar": "^5.0.0",
     "electron-squirrel-startup": "^1.0.1",
     "lucide-react": "^0.577.0",
-    "mermaid": "^11.15.0",
+    "mermaid": "^12.1.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-markdown": "^10.1.0",
     "react-syntax-highlighter": "^16.1.1",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
+    "yaml": "^2.9.0"
   },
   "overrides": {
     "@electron/rebuild": "4.0.3",

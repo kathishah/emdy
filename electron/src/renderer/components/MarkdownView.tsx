@@ -1,25 +1,54 @@
-import React, { useMemo, useState, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useId } from 'react';
+import React, { createContext, useContext, useMemo, useState, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { Copy, Check } from 'lucide-react';
-import Markdown, { type Components } from 'react-markdown';
+import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import type { MermaidConfig } from 'mermaid';
+import { SyntaxHighlighter } from '../lib/prism-languages';
 import { buildPrismTheme } from '../lib/prism-theme';
-import type { ColorScale } from '../lib/color-themes';
+import { FULL_CODE_ATTR } from '../lib/code-export';
+import type { ColorScale, ColorTheme } from '../lib/color-themes';
+import { CONTENT_WIDTHS, type ContentWidth } from '../lib/types';
 import { findMatches, clearMatches } from '../lib/find-walker';
 import { findScrollParent } from '../lib/find-scroller';
 import { classifyLink } from '../lib/link-target';
+import { buildInjectionMap, TOKEN_CATEGORIES, type DesignTokens, type TokenCategory } from '../lib/design-md';
+import { stripFrontMatter } from '../lib/front-matter';
+import { localImageUrl } from '../lib/image-url';
+import { remarkHideComments } from '../lib/remark-hide-comments';
+import { countShownMatches, remarkSourceLines } from '../lib/remark-source-lines';
+import { buildDiagramTheme, type DiagramTheme } from '../lib/mermaid-theme';
+import { TokenVisualization } from './design/TokenVisualization';
+import { MermaidBlock } from './MermaidBlock';
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkHideComments, remarkSourceLines];
 const MemoMarkdown = React.memo(Markdown);
-type MermaidModule = typeof import('mermaid');
 
-let mermaidModulePromise: Promise<MermaidModule> | null = null;
-let mermaidRenderCounter = 0;
+const CATEGORY_LABELS: Record<TokenCategory, string> = {
+  colors: 'Colors',
+  typography: 'Typography',
+  spacing: 'Spacing',
+  rounded: 'Rounded',
+  components: 'Components',
+};
 
-function loadMermaid() {
-  mermaidModulePromise ??= import('mermaid');
-  return mermaidModulePromise;
+// Find splits text nodes React owns; if React patched those in place on a
+// content change, pieces of the old document would survive into the new one.
+// So a change of document while find has marks in it (a live reload, or going
+// back to an earlier document, included) gets a fresh DOM subtree. Without
+// marks React patches in place, so a reload keeps a diagram on screen while it
+// renders again and an expanded code block open. Remounting was chosen over
+// moving find to the CSS Highlight API. The design tokens count as content: a
+// front-matter edit changes them and not the body.
+function documentKey(body: string, filePath: string | null | undefined, designTokens: DesignTokens | null | undefined): string {
+  const text = designTokens ? `${JSON.stringify(designTokens)}\n${body}` : body;
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return `${filePath ?? ''}:${text.length}:${hash}`;
+}
+
+function countLines(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  return n;
 }
 
 export type HighlightMode = 'multi-persistent' | 'none';
@@ -40,15 +69,24 @@ export interface MarkdownViewHandle {
 interface MarkdownViewProps {
   content: string;
   colors: ColorScale;
+  /** Both appearances of the color theme, for a diagram whose own background
+   * calls for the other one. Defaults to `colors` for both. */
+  palette?: ColorTheme;
+  /** The reading column's setting and the zoom, which decide the width diagrams are laid out in. */
+  contentWidth?: ContentWidth;
+  zoom?: number;
   filePath?: string | null;
   style?: React.CSSProperties;
   contentRef?: React.RefObject<HTMLDivElement | null>;
   highlight?: HighlightState | null;
-  onMatchesChanged?: (count: number, isCapped: boolean, positions: number[]) => void;
+  onMatchesChanged?: (count: number, isCapped: boolean) => void;
   /** Plain click on a link to a markdown file. Without it, the file opens in a new window. */
   onNavigateFile?: (path: string, anchor: string | null) => void;
   /** Click on a `#heading` link in the current document. */
   onNavigateAnchor?: (id: string) => void;
+  designTokens?: DesignTokens | null;
+  /** Show token categories no section heading names in a section at the end. */
+  designAppendix?: boolean;
 }
 
 function getNodeText(node: React.ReactNode): string {
@@ -75,100 +113,330 @@ function slugifyHeading(text: string): string {
 
 const MAX_MATCHES = 1000;
 const LANGUAGE_PATTERN = /language-(\w+)/;
-const MERMAID_FONT_FAMILY = 'IBM Plex Sans, -apple-system, sans-serif';
 
-function buildMermaidConfig(colors: ColorScale): MermaidConfig {
-  return {
-    startOnLoad: false,
-    securityLevel: 'strict',
-    secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels'],
-    theme: 'base',
-    htmlLabels: false,
-    fontFamily: MERMAID_FONT_FAMILY,
-    themeVariables: {
-      background: colors.bgContent,
-      mainBkg: colors.bgContent,
-      primaryColor: colors.bgSecondary,
-      primaryTextColor: colors.textPrimary,
-      primaryBorderColor: colors.border,
-      secondaryColor: colors.bgCode,
-      secondaryTextColor: colors.textPrimary,
-      tertiaryColor: colors.bgTertiary,
-      tertiaryTextColor: colors.textPrimary,
-      textColor: colors.textPrimary,
-      lineColor: colors.border,
-      border1: colors.border,
-      border2: colors.borderSubtle,
-      actorBkg: colors.bgContent,
-      actorBorder: colors.border,
-      actorTextColor: colors.textPrimary,
-      actorLineColor: colors.border,
-      activationBkgColor: colors.bgTertiary,
-      activationBorderColor: colors.border,
-      signalColor: colors.textSecondary,
-      signalTextColor: colors.textPrimary,
-      labelBoxBkgColor: colors.bgSecondary,
-      labelBoxBorderColor: colors.border,
-      labelTextColor: colors.textPrimary,
-      loopTextColor: colors.textSecondary,
-      noteBkgColor: colors.bgSecondary,
-      noteTextColor: colors.textPrimary,
-      noteBorderColor: colors.border,
-      fontFamily: MERMAID_FONT_FAMILY,
-    },
-  };
-}
+// How long the column must keep its width before diagrams are laid out again,
+// so dragging a window edge doesn't redraw them on every frame.
+const COLUMN_WIDTH_SETTLE_MS = 200;
 
-function getMermaidRenderId(baseId: string): string {
-  mermaidRenderCounter += 1;
-  return `${baseId}-${mermaidRenderCounter}`;
-}
-
-function formatMermaidError(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  return 'Unknown Mermaid error';
-}
-
-function normalizeMermaidSvg(svg: string): string {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(svg, 'image/svg+xml');
-  const svgEl = doc.documentElement;
-  const viewBox = svgEl.getAttribute('viewBox')?.split(/\s+/).map(Number);
-
-  if (viewBox?.length === 4 && viewBox.every(Number.isFinite)) {
-    const [, , width, height] = viewBox;
-    svgEl.setAttribute('width', String(Math.ceil(width)));
-    svgEl.setAttribute('height', String(Math.ceil(height)));
-    const existingStyle = svgEl.getAttribute('style') || '';
-    const styleWithoutMaxWidth = existingStyle.replace(/max-width\s*:\s*[^;]+;?/i, '').trim();
-    if (styleWithoutMaxWidth) {
-      svgEl.setAttribute('style', styleWithoutMaxWidth);
-    } else {
-      svgEl.removeAttribute('style');
-    }
+/** The article's content width in CSS px at zoom 1, which Mermaid lays Gantt
+ * charts out in. The setting's width when it measures nothing (jsdom, a hidden window). */
+function measureColumnWidth(article: HTMLElement | null, contentWidth: ContentWidth, zoom: number): number {
+  if (article) {
+    const style = getComputedStyle(article);
+    const box = article.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+    const width = box / zoom;
+    if (box > 0 && Number.isFinite(width)) return Math.max(1, Math.round(width));
   }
+  return CONTENT_WIDTHS[contentWidth];
+}
 
-  return new XMLSerializer().serializeToString(svgEl);
+// Structural slice of a hast node, enough to read a fenced block's language and text.
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function textContent(node: HastNode): string {
+  if (node.type === 'text') return node.value ?? '';
+  return (node.children ?? []).map(textContent).join('');
+}
+
+/** The source of a ```mermaid fence, or null for any other <pre>. */
+function mermaidSource(pre: HastNode | undefined): string | null {
+  const code = pre?.children?.find((child) => child.type === 'element');
+  if (code?.tagName !== 'code') return null;
+  const classes = code.properties?.className;
+  const isMermaid = Array.isArray(classes) && classes.some((c) => String(c).toLowerCase() === 'language-mermaid');
+  return isMermaid ? textContent(code).replace(/\n$/, '') : null;
+}
+
+/** The line remark-source-lines stamped on a block. For a fence it's on the <code>, not the <pre>. */
+function sourceLine(node: HastNode | undefined): number | undefined {
+  const line = node?.properties?.['data-line'];
+  return typeof line === 'number' ? line : undefined;
+}
+
+interface FenceContextValue {
+  codeTheme: Record<string, React.CSSProperties>;
+  diagramTheme: DiagramTheme;
+  columnWidth: number | null;
+  filePath?: string | null;
+}
+
+const FenceContext = createContext<FenceContextValue | null>(null);
+
+// Lives outside MarkdownView so its identity never changes: a new `pre`
+// component on every theme change would remount every diagram and drop it to a
+// placeholder while it re-renders. Themes arrive through context instead.
+function Pre({ node, children, ...props }: React.ComponentProps<'pre'> & ExtraProps) {
+  const fence = useContext(FenceContext);
+  const source = mermaidSource(node);
+  if (source === null || !fence) return <pre {...props}>{children}</pre>;
+  return (
+    <MermaidBlock
+      // Remount per file, so a block reused by the next document never shows
+      // the previous document's diagram while its own renders.
+      key={fence.filePath ?? ''}
+      source={source}
+      theme={fence.diagramTheme}
+      columnWidth={fence.columnWidth}
+      line={sourceLine(node?.children.find((child) => child.type === 'element'))}
+      fallback={
+        <pre {...props}>
+          <CodeBlock language="mermaid" codeTheme={fence.codeTheme}>
+            {source}
+          </CodeBlock>
+        </pre>
+      }
+    />
+  );
 }
 
 export const MarkdownView = React.memo(
   React.forwardRef<MarkdownViewHandle, MarkdownViewProps>(function MarkdownView(
-    { content, colors, filePath, style, contentRef, highlight, onMatchesChanged, onNavigateFile, onNavigateAnchor },
+    {
+      content,
+      colors,
+      palette,
+      contentWidth = 'default',
+      zoom = 1,
+      filePath,
+      style,
+      contentRef,
+      highlight,
+      onMatchesChanged,
+      onNavigateFile,
+      onNavigateAnchor,
+      designTokens,
+      designAppendix = true,
+    },
     ref
   ) {
     const codeTheme = useMemo(() => buildPrismTheme(colors), [colors]);
+    const diagramTheme = useMemo(() => buildDiagramTheme(colors, undefined, { variants: palette }), [colors, palette]);
+    // Null until the layout effect below measures the column, before the first
+    // paint, so no diagram is laid out at a width it would only throw away.
+    const [columnWidth, setColumnWidth] = useState<number | null>(null);
+    const fence = useMemo(
+      () => ({ codeTheme, diagramTheme, columnWidth, filePath }),
+      [codeTheme, diagramTheme, columnWidth, filePath]
+    );
+    const body = useMemo(() => stripFrontMatter(content), [content]);
+    // Search reports file line numbers; the view has dropped the front matter.
+    const lineOffset = useMemo(() => countLines(content) - countLines(body), [content, body]);
+    const docKey = useMemo(() => documentKey(body, filePath, designTokens), [body, filePath, designTokens]);
+
+    const injectionMap = useMemo(
+      () => (designTokens ? buildInjectionMap(body, designTokens) : null),
+      [body, designTokens]
+    );
+
+    const appendixCategories = useMemo(() => {
+      if (!designTokens || !injectionMap || !designAppendix) return [];
+      const injected = new Set([...injectionMap.values()].flat());
+      return TOKEN_CATEGORIES.filter(
+        (cat) => !injected.has(cat) && designTokens[cat] && Object.keys(designTokens[cat] as object).length > 0
+      );
+    }, [designTokens, injectionMap, designAppendix]);
+
+    const components = useMemo<Components>(() => {
+      const headingIds = new Map<string, number>();
+      // Stable ids the outline panel lists and `#anchor` links scroll to.
+      const outlineAttrs = (children: React.ReactNode, level: number) => {
+        const text = getNodeText(children).trim() || `section-${level}`;
+        const baseId = slugifyHeading(text) || `section-${level}`;
+        const seen = headingIds.get(baseId) ?? 0;
+        headingIds.set(baseId, seen + 1);
+        const id = seen === 0 ? baseId : `${baseId}-${seen + 1}`;
+        return { id, 'data-outline-id': id, 'data-outline-level': level };
+      };
+
+      return {
+      h1({ children, ...props }) { return <h1 {...props} {...outlineAttrs(children, 1)}>{children}</h1>; },
+      h2({ node, children, ...props }) {
+        const heading = <h2 {...props} {...outlineAttrs(children, 2)}>{children}</h2>;
+        const line = node?.position?.start.line;
+        const categories = line !== undefined && injectionMap ? injectionMap.get(line) : undefined;
+        if (categories && designTokens) {
+          return (
+            <>
+              {heading}
+              {categories.map((category) => (
+                <TokenVisualization key={category} category={category} tokens={designTokens} />
+              ))}
+            </>
+          );
+        }
+        return heading;
+      },
+      h3({ children, ...props }) { return <h3 {...props} {...outlineAttrs(children, 3)}>{children}</h3>; },
+      h4({ children, ...props }) { return <h4 {...props} {...outlineAttrs(children, 4)}>{children}</h4>; },
+      h5({ children, ...props }) { return <h5 {...props} {...outlineAttrs(children, 5)}>{children}</h5>; },
+      h6({ children, ...props }) { return <h6 {...props} {...outlineAttrs(children, 6)}>{children}</h6>; },
+      li({ children, ...props }) {
+        const childArray = React.Children.toArray(children);
+        const hasCheckbox = childArray.some(
+          (child) => React.isValidElement(child) && (child as React.ReactElement<{ type?: string }>).props?.type === 'checkbox'
+        );
+        if (hasCheckbox) {
+          const checkbox = childArray.find(
+            (child) => React.isValidElement(child) && (child as React.ReactElement<{ type?: string }>).props?.type === 'checkbox'
+          );
+          const rest = childArray.filter((child) => child !== checkbox);
+          return (
+            <li {...props} className="task-list-item">
+              {checkbox}
+              <div className="task-list-text">{rest}</div>
+            </li>
+          );
+        }
+        return <li {...props}>{children}</li>;
+      },
+      pre: Pre,
+      code({ className, children, ...props }) {
+        const match = (className || '').match(LANGUAGE_PATTERN);
+        const codeString = String(children).replace(/\n$/, '');
+        if (match) {
+          return (
+            <CodeBlock language={match[1]} codeTheme={codeTheme} line={sourceLine(props.node)}>
+              {codeString}
+            </CodeBlock>
+          );
+        }
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+      a({ href, children, ...props }) {
+        const scrollToAnchor = (hash: string) => {
+          // Footnotes and other in-document targets. A footnote's id is
+          // percent-encoded like its link, so the id as written is looked
+          // for first, then the decoded form.
+          const raw = hash.slice(1);
+          let decoded = raw;
+          try {
+            decoded = decodeURIComponent(raw);
+          } catch {
+            // A % that isn't an escape: only the id as written.
+          }
+          const root = bodyRef.current;
+          const ids = root ? Array.from(root.querySelectorAll<HTMLElement>('[id]')) : [];
+          const target = ids.find((el) => el.id === raw) ?? ids.find((el) => el.id === decoded);
+          if (target) {
+            target.scrollIntoView({ block: 'start' });
+            // Focus follows, as with the browser's own jump, so Tab carries
+            // on from the target. A footnote needs a tabindex for that; a
+            // link takes focus already and keeps its place in the Tab order.
+            if (target.tabIndex < 0) target.setAttribute('tabindex', '-1');
+            target.focus({ preventScroll: true });
+          }
+        };
+        return (
+          <a
+            href={href}
+            {...props}
+            onClick={(e) => {
+              if (!href) return;
+              e.preventDefault();
+              const target = classifyLink(href, filePath);
+              const { onNavigateFile, onNavigateAnchor } = navigationRef.current;
+              if (target.kind === 'external') {
+                window.electronAPI.openExternal(target.url);
+              } else if (target.kind === 'anchor') {
+                if (onNavigateAnchor) onNavigateAnchor(target.id);
+                else scrollToAnchor(href);
+              } else if (target.kind === 'file') {
+                if (onNavigateFile && !e.metaKey && !e.ctrlKey) {
+                  onNavigateFile(target.path, target.anchor);
+                } else {
+                  openInNewWindow(target.path);
+                }
+              } else if (href.startsWith('#')) {
+                scrollToAnchor(href);
+              }
+            }}
+            onAuxClick={(e) => {
+              // Middle-click: same as Cmd+click, a new window for files.
+              if (!href || e.button !== 1) return;
+              e.preventDefault();
+              const target = classifyLink(href, filePath);
+              if (target.kind === 'external') window.electronAPI.openExternal(target.url);
+              else if (target.kind === 'file') openInNewWindow(target.path);
+            }}
+          >
+            {children}
+          </a>
+        );
+      },
+      img({ src, alt, ...props }) {
+        const resolvedSrc = filePath && src ? localImageUrl(src, filePath) : src || '';
+        return <img src={resolvedSrc} alt={alt || ''} {...props} />;
+      },
+      table({ children, ...props }) {
+        return (
+          <div className="table-wrapper">
+            <table {...props}>{children}</table>
+          </div>
+        );
+      },
+      };
+    }, [filePath, codeTheme, injectionMap, designTokens]);
+
     const bodyRef = useRef<HTMLElement | null>(null);
     const matchElementsRef = useRef<HTMLElement[]>([]);
     // Held in a ref so changing handlers never rebuilds `components` (which would remount the document).
     const navigationRef = useRef({ onNavigateFile, onNavigateAnchor });
     navigationRef.current = { onNavigateFile, onNavigateAnchor };
+    // The document subtree's key is a generation that moves on when the document
+    // changes while find has marks in it. The change is judged against the last
+    // render's document, not the one the subtree was mounted for: after an
+    // in-place patch those differ, and going back to the mounted one must still
+    // remount. Reading the marks during render is deliberate: they're the ones
+    // the last commit left, in the DOM React is about to patch.
+    const shownKeyRef = useRef(docKey);
+    const generationRef = useRef(0);
+    if (docKey !== shownKeyRef.current) {
+      if (matchElementsRef.current.length > 0) generationRef.current += 1;
+      shownKeyRef.current = docKey;
+    }
     const onMatchesChangedRef = useRef(onMatchesChanged);
+
+    // A change of setting or zoom lays Gantt charts out again at once. A resize (the
+    // window, the sidebar) waits until it settles, and each diagram keeps its
+    // last render meanwhile. A report of the same width (the height changed as
+    // a diagram or an image landed) is passed over.
+    useLayoutEffect(() => {
+      const article = bodyRef.current;
+      const measure = () => setColumnWidth(measureColumnWidth(article, contentWidth, zoom));
+      measure();
+      if (!article || typeof ResizeObserver === 'undefined') return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let lastWidth: number | undefined;
+      const observer = new ResizeObserver((entries) => {
+        const width = entries[entries.length - 1]?.contentRect.width;
+        if (width === lastWidth) return;
+        lastWidth = width;
+        clearTimeout(timer);
+        timer = setTimeout(measure, COLUMN_WIDTH_SETTLE_MS);
+      });
+      observer.observe(article);
+      return () => {
+        observer.disconnect();
+        clearTimeout(timer);
+      };
+    }, [contentWidth, zoom]);
 
     useEffect(() => {
       onMatchesChangedRef.current = onMatchesChanged;
     }, [onMatchesChanged]);
 
+    // A new `components` (a theme change) remounts the elements it renders,
+    // marks inside them included, so find runs again then too.
     useLayoutEffect(() => {
       const root = bodyRef.current;
       if (!root) return;
@@ -177,19 +445,19 @@ export const MarkdownView = React.memo(
       const mode = highlight?.mode ?? 'none';
       if (!query || mode === 'none') {
         clearMatches(root);
-        onMatchesChangedRef.current?.(0, false, []);
+        onMatchesChangedRef.current?.(0, false);
         return;
       }
       const { marks, isCapped } = findMatches(root, query, MAX_MATCHES);
       matchElementsRef.current = marks;
-      const baseTop = root.getBoundingClientRect().top;
-      const positions = marks.map((m) => m.getBoundingClientRect().top - baseTop);
-      onMatchesChangedRef.current?.(marks.length, isCapped, positions);
+      // Marks found again after a reload or a theme change keep the current one's style.
+      if (highlight) marks[highlight.currentIndex]?.setAttribute('data-current', 'true');
+      onMatchesChangedRef.current?.(marks.length, isCapped);
       return () => {
         clearMatches(root);
         matchElementsRef.current = [];
       };
-    }, [content, highlight?.query, highlight?.mode]);
+    }, [docKey, highlight?.query, highlight?.mode, components]);
 
     useLayoutEffect(() => {
       const marks = matchElementsRef.current;
@@ -233,150 +501,61 @@ export const MarkdownView = React.memo(
           const root = bodyRef.current;
           const marks = matchElementsRef.current;
           if (!root || marks.length === 0) return null;
-          const blocks = Array.from(root.children);
-          if (blocks.length === 0) return null;
-          const blockIdx = Math.min(Math.max(lineNumber - 1, 0), blocks.length - 1);
-          const block = blocks[blockIdx];
-          for (let i = 0; i < marks.length; i++) {
-            if (block.contains(marks[i])) return i;
-            const pos = block.compareDocumentPosition(marks[i]);
-            if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return i;
+          const target = lineNumber - lineOffset;
+          // The block that starts closest before the line.
+          let block: HTMLElement | null = null;
+          for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-line]'))) {
+            if (Number(el.dataset.line) <= target) block = el;
+            else break;
           }
-          return null;
+          // Above the first block is front matter, which a design file shows in its header.
+          if (!block) return 0;
+          // A fence, a list or a wrapped paragraph can have matches on several
+          // lines: skip the block's matches on the lines before this one.
+          let skip = countShownMatches(body, highlight?.query ?? '', Number(block.dataset.line), target);
+          for (let i = 0; i < marks.length; i++) {
+            if (block.contains(marks[i])) {
+              if (skip === 0) return i;
+              skip--;
+            } else if (block.compareDocumentPosition(marks[i]) & Node.DOCUMENT_POSITION_FOLLOWING) {
+              return i;
+            }
+          }
+          // No match at or after the block: the last one is the nearest.
+          return marks.length - 1;
         },
       }),
-      []
+      [lineOffset, body, highlight?.query]
     );
 
-    const components = useMemo<Components>(() => {
-      const headingIds = new Map<string, number>();
-      const createHeading = (level: 1 | 2 | 3 | 4 | 5 | 6) => {
-        return function Heading({ children, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-          const text = getNodeText(children).trim() || `section-${level}`;
-          const baseId = slugifyHeading(text) || `section-${level}`;
-          const seen = headingIds.get(baseId) ?? 0;
-          headingIds.set(baseId, seen + 1);
-          const id = seen === 0 ? baseId : `${baseId}-${seen + 1}`;
 
-          return React.createElement(
-            `h${level}`,
-            {
-              ...props,
-              id,
-              'data-outline-id': id,
-              'data-outline-level': level,
-            },
-            children,
-          );
-        };
-      };
-
-      return {
-        li({ children, ...props }) {
-          const childArray = React.Children.toArray(children);
-          const hasCheckbox = childArray.some(
-            (child) => React.isValidElement(child) && (child as React.ReactElement<{ type?: string }>).props?.type === 'checkbox'
-          );
-          if (hasCheckbox) {
-            const checkbox = childArray.find(
-              (child) => React.isValidElement(child) && (child as React.ReactElement<{ type?: string }>).props?.type === 'checkbox'
-            );
-            const rest = childArray.filter((child) => child !== checkbox);
-            return (
-              <li {...props} className="task-list-item">
-                {checkbox}
-                <div className="task-list-text">{rest}</div>
-              </li>
-            );
-          }
-          return <li {...props}>{children}</li>;
-        },
-        code({ className, children, ...props }) {
-          const match = (className || '').match(LANGUAGE_PATTERN);
-          const codeString = String(children).replace(/\n$/, '');
-          if (match) {
-            if (match[1].toLowerCase() === 'mermaid') {
-              return (
-                <MermaidDiagram source={codeString} colors={colors} codeTheme={codeTheme} />
-              );
-            }
-            return (
-              <CodeBlock language={match[1]} codeTheme={codeTheme}>
-                {codeString}
-              </CodeBlock>
-            );
-          }
-          return (
-            <code className={className} {...props}>
-              {children}
-            </code>
-          );
-        },
-        a({ href, children, ...props }) {
-          return (
-            <a
-              href={href}
-              {...props}
-              onClick={(e) => {
-                if (!href) return;
-                e.preventDefault();
-                const target = classifyLink(href, filePath);
-                const { onNavigateFile, onNavigateAnchor } = navigationRef.current;
-                if (target.kind === 'external') {
-                  window.electronAPI.openExternal(target.url);
-                } else if (target.kind === 'anchor') {
-                  onNavigateAnchor?.(target.id);
-                } else if (target.kind === 'file') {
-                  if (onNavigateFile && !e.metaKey && !e.ctrlKey) {
-                    onNavigateFile(target.path, target.anchor);
-                  } else {
-                    openInNewWindow(target.path);
-                  }
-                }
-              }}
-              onAuxClick={(e) => {
-                // Middle-click: same as Cmd+click, a new window for files.
-                if (!href || e.button !== 1) return;
-                e.preventDefault();
-                const target = classifyLink(href, filePath);
-                if (target.kind === 'external') window.electronAPI.openExternal(target.url);
-                else if (target.kind === 'file') openInNewWindow(target.path);
-              }}
-            >
-              {children}
-            </a>
-          );
-        },
-        img({ src, alt, ...props }) {
-          let resolvedSrc = src || '';
-          if (filePath && resolvedSrc && !resolvedSrc.startsWith('http') && !resolvedSrc.startsWith('data:') && !resolvedSrc.startsWith('file:')) {
-            const dir = filePath.replace(/\/[^/]+$/, '');
-            resolvedSrc = `local-file://${dir}/${encodeURIComponent(resolvedSrc).replace(/%2F/g, '/')}`;
-          }
-          return <img src={resolvedSrc} alt={alt || ''} {...props} />;
-        },
-        table({ children, ...props }) {
-          return (
-            <div className="table-wrapper">
-              <table {...props}>{children}</table>
-            </div>
-          );
-        },
-        h1: createHeading(1),
-        h2: createHeading(2),
-        h3: createHeading(3),
-        h4: createHeading(4),
-        h5: createHeading(5),
-        h6: createHeading(6),
-      };
-    }, [filePath, codeTheme, colors, content]);
 
     return (
       <div className="markdown-view" style={style} ref={contentRef}>
         <article className="markdown-body" ref={bodyRef}>
-          <MemoMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
-            {content}
-          </MemoMarkdown>
+          <React.Fragment key={generationRef.current}>
+            {designTokens?.name ? (
+              <header className="design-header">
+                <h1>{designTokens.name}</h1>
+                {designTokens.description && <p className="design-header-desc">{designTokens.description}</p>}
+              </header>
+            ) : null}
+            <FenceContext.Provider value={fence}>
+              <MemoMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+                {body}
+              </MemoMarkdown>
+            </FenceContext.Provider>
+            {appendixCategories.length > 0 && designTokens && (
+              <section className="design-appendix">
+                {appendixCategories.map((cat) => (
+                  <div key={cat}>
+                    <h2>{CATEGORY_LABELS[cat]}</h2>
+                    <TokenVisualization category={cat} tokens={designTokens} />
+                  </div>
+                ))}
+              </section>
+            )}
+          </React.Fragment>
         </article>
       </div>
     );
@@ -385,92 +564,11 @@ export const MarkdownView = React.memo(
 
 const MAX_HIGHLIGHTED_LINES = 200;
 
-function CopyButton({ copied, onCopy, title }: {
-  copied: boolean;
-  onCopy: () => void;
-  title: string;
-}) {
-  return (
-    <button className="code-block-copy" onClick={onCopy} title={title} aria-label={title}>
-      {copied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
-    </button>
-  );
-}
-
-function MermaidDiagram({ source, colors, codeTheme }: {
-  source: string;
-  colors: ColorScale;
-  codeTheme: Record<string, React.CSSProperties>;
-}) {
-  const rawId = useId();
-  const baseId = useMemo(() => `emdy-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
-  const config = useMemo(() => buildMermaidConfig(colors), [colors]);
-  const [svg, setSvg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setSvg(null);
-    setError(null);
-
-    async function renderDiagram() {
-      try {
-        const { default: mermaid } = await loadMermaid();
-        mermaid.initialize(config);
-        const result = await mermaid.render(getMermaidRenderId(baseId), source);
-        if (!cancelled) {
-          setSvg(normalizeMermaidSvg(result.svg));
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(formatMermaidError(err));
-        }
-      }
-    }
-
-    void renderDiagram();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [baseId, config, source]);
-
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(source);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [source]);
-
-  if (error) {
-    return (
-      <>
-        <p className="mermaid-error-message" role="status">
-          Could not render Mermaid diagram: {error}
-        </p>
-        <CodeBlock language="mermaid" codeTheme={codeTheme}>
-          {source}
-        </CodeBlock>
-      </>
-    );
-  }
-
-  return (
-    <div className="mermaid-block" aria-busy={!svg}>
-      <CopyButton copied={copied} onCopy={handleCopy} title="Copy diagram source" />
-      {svg && (
-        <div
-          className="mermaid-diagram"
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
-      )}
-    </div>
-  );
-}
-
-function CodeBlock({ language, codeTheme, children }: {
+function CodeBlock({ language, codeTheme, line, children }: {
   language: string;
   codeTheme: Record<string, React.CSSProperties>;
+  /** The line the fence starts on, which palette picks look for. */
+  line?: number;
   children: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -487,10 +585,20 @@ function CodeBlock({ language, codeTheme, children }: {
   const displayContent = isTruncated
     ? children.split('\n').slice(0, MAX_HIGHLIGHTED_LINES).join('\n')
     : children;
+  // Print, PDF and Copy take a block cut short in full (see code-export).
+  const wrapperProps = { className: 'code-block-wrapper', 'data-line': line, [FULL_CODE_ATTR]: isTruncated ? children : undefined };
 
   return (
-    <div className="code-block-wrapper">
-      <CopyButton copied={copied} onCopy={handleCopy} title="Copy code" />
+    <div {...wrapperProps}>
+      <button
+        className="code-block-copy"
+        onClick={handleCopy}
+        data-tooltip="Copy code"
+        data-tooltip-placement="left"
+        aria-label="Copy code"
+      >
+        {copied ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
+      </button>
       <SyntaxHighlighter
         style={codeTheme}
         language={language}

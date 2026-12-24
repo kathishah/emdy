@@ -1,14 +1,35 @@
-import { ipcMain, dialog, BrowserWindow, app, shell } from 'electron';
+import { app, ipcMain, dialog, BrowserWindow, shell } from 'electron';
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { FileEntry } from '../renderer/lib/types';
 import { nudgeTrackFileOpen } from './settings-store';
-import { addAllowedRoot, isPathAllowed, hardenWindow } from './allowed-paths';
-import { getWindowBackgroundColor } from './window-theme';
+import { addAllowedRoot, isPathAllowed } from './allowed-paths';
+import { noteRecent, recentPaths } from './recents';
+import { readTextFile } from './read-text';
+import { scanDirectory } from './scan-directory';
+import { registerSearch, searchFiles } from './search';
+import { isTextDocument } from '../shared/paths';
+import type { SearchScope } from '../renderer/lib/types';
+import { loadedFilePath, openPathInNewWindow, recordLoadedFile, windowPaths } from './windows';
 
-const pendingWindowIds = new Set<number>();
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+// Where Open… starts: the window's folder, else its file's folder. A window
+// that shows nothing starts at the newest Open Recent entry (in it when it's a
+// folder, else in its folder), else at home. With no defaultPath, Electron (43
+// and later) would start in Downloads.
+async function openDialogStart(sender: Electron.WebContents): Promise<string> {
+  const { dirPath, filePath } = windowPaths(sender);
+  if (dirPath) return dirPath;
+  if (filePath) return path.dirname(filePath);
+  const [newest] = await recentPaths();
+  if (newest) {
+    try {
+      return (await fs.stat(newest)).isDirectory() ? newest : path.dirname(newest);
+    } catch {
+      // Gone since the list was checked.
+    }
+  }
+  return app.getPath('home');
+}
 
 export function registerFileHandlers() {
   // Combined open dialog — allows selecting either a file or a directory
@@ -16,6 +37,7 @@ export function registerFileHandlers() {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, {
+      defaultPath: await openDialogStart(event.sender),
       properties: ['openFile', 'openDirectory'],
       filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }],
     });
@@ -24,11 +46,17 @@ export function registerFileHandlers() {
     const stat = await fs.stat(selected);
     if (stat.isDirectory()) {
       addAllowedRoot(selected);
-      return { type: 'directory' as const, dirPath: selected, entries: await scanDirectory(selected) };
+      noteRecent(selected);
+      const entries = await scanDirectory(selected);
+      // The window's file now comes from the folder, through the allowlist.
+      recordLoadedFile(event.sender, null);
+      return { type: 'directory' as const, dirPath: selected, entries };
     }
-    const content = await fs.readFile(selected, 'utf-8');
+    const content = await readTextFile(selected);
     addAllowedRoot(path.dirname(selected));
-    app.addRecentDocument(selected);
+    noteRecent(selected);
+    // Main hands the file to this window, so live reload may read it again.
+    recordLoadedFile(event.sender, selected);
     return { type: 'file' as const, filePath: selected, content };
   });
 
@@ -36,30 +64,43 @@ export function registerFileHandlers() {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, {
+      defaultPath: await openDialogStart(event.sender),
       properties: ['openFile'],
       filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = result.filePaths[0];
-    const content = await fs.readFile(filePath, 'utf-8');
+    const content = await readTextFile(filePath);
     addAllowedRoot(path.dirname(filePath));
-    app.addRecentDocument(filePath);
+    noteRecent(filePath);
+    recordLoadedFile(event.sender, filePath);
     return { filePath, content };
   });
 
-  ipcMain.handle('file:read', async (_event, filePath: string) => {
+  ipcMain.handle('file:read', async (event, filePath: string) => {
     if (typeof filePath !== 'string') throw new Error('Invalid argument');
-    if (!isPathAllowed(filePath)) throw new Error('Access denied');
-    const stat = await fs.stat(filePath);
-    if (stat.size > MAX_FILE_SIZE) throw new Error('File too large (>10 MB)');
+    // A link is checked and read where it leads, so a setup.md that links to
+    // .env is refused.
+    let realPath: string;
+    try {
+      realPath = realpathSync(filePath);
+    } catch {
+      throw new Error('File not found');
+    }
+    if (!isPathAllowed(realPath)) throw new Error('Access denied');
+    // Markdown and plain text, or the very file main sent this window, which
+    // can be a .mkd or a .log from Finder or the Open dialog: live reload
+    // reads it again.
+    if (!isTextDocument(realPath) && filePath !== loadedFilePath(event.sender)) throw new Error('Access denied');
     nudgeTrackFileOpen();
-    return fs.readFile(filePath, 'utf-8');
+    return readTextFile(realPath);
   });
 
   ipcMain.handle('dir:open-dialog', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, {
+      defaultPath: await openDialogStart(event.sender),
       properties: ['openDirectory'],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -86,198 +127,35 @@ export function registerFileHandlers() {
     await openPathInNewWindow(pathToOpen);
   });
 
-  ipcMain.handle('window:is-pending-open', (event) => {
-    // Do NOT delete on read — React StrictMode invokes this twice in dev.
-    // Renderer clears its own pending state when file:open or dir:open arrives.
-    // The set entry is removed when the window closes.
-    return pendingWindowIds.has(event.sender.id);
-  });
-
   ipcMain.handle('open:dialog-in-new-window', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, {
+      defaultPath: await openDialogStart(event.sender),
       properties: ['openFile', 'openDirectory'],
       filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     await openPathInNewWindow(result.filePaths[0]);
+    noteRecent(result.filePaths[0]);
     return { opened: true };
   });
 
-  ipcMain.handle('search:everything', async (_event, query: string, rootPath: string) => {
+  // Each window's newest query wins: an older one stops between files. The
+  // generation is registered before anything else, so an empty query (a
+  // cleared field or a closed palette) stops the search in flight and reads
+  // nothing.
+  ipcMain.handle('search:everything', async (event, query: unknown, scope: unknown, generation: unknown) => {
+    if (typeof generation !== 'number') return [];
+    const isStale = registerSearch(event.sender.id, generation);
     if (typeof query !== 'string' || !query.trim()) return [];
-    if (typeof rootPath !== 'string' || !isPathAllowed(rootPath)) return [];
-    return searchEverything(rootPath, query.toLowerCase());
-  });
-}
-
-export async function openPathInNewWindow(pathToOpen: string): Promise<void> {
-  const stat = await fs.stat(pathToOpen);
-  const win = new BrowserWindow({
-    width: 1000,
-    height: 700,
-    minWidth: 600,
-    minHeight: 400,
-    show: false,
-    backgroundColor: getWindowBackgroundColor(),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 16 },
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  const wcId = win.webContents.id;
-  pendingWindowIds.add(wcId);
-  win.on('closed', () => pendingWindowIds.delete(wcId));
-  let shown = false;
-  const showOnce = () => {
-    if (shown || win.isDestroyed()) return;
-    shown = true;
-    win.show();
-  };
-  win.once('ready-to-show', showOnce);
-  setTimeout(showOnce, 2000);
-
-  const loadWithPendingFlag = () => {
-    if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-      win.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-    } else {
-      win.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
-    }
-  };
-
-  const sendWhenRendererReady = (sendPayload: () => void) => {
-    const handleReady = (_event: Electron.Event, channel: string) => {
-      if (channel !== 'renderer:ready') return;
-      win.webContents.removeListener('ipc-message', handleReady);
-      if (!win.isDestroyed()) sendPayload();
+    if (typeof scope !== 'object' || scope === null) return [];
+    const { rootPath, filePath } = scope as Record<string, unknown>;
+    const checked: SearchScope = {
+      rootPath: typeof rootPath === 'string' && isPathAllowed(rootPath) ? rootPath : null,
+      filePath: typeof filePath === 'string' && isPathAllowed(filePath) ? filePath : null,
     };
-    win.webContents.on('ipc-message', handleReady);
-  };
-
-  if (stat.isDirectory()) {
-    addAllowedRoot(pathToOpen);
-    const entries = await scanDirectory(pathToOpen);
-    sendWhenRendererReady(() => {
-      win.webContents.send('dir:open', pathToOpen, entries);
-    });
-    loadWithPendingFlag();
-  } else {
-    if (!isPathAllowed(pathToOpen)) addAllowedRoot(path.dirname(pathToOpen));
-    const content = await fs.readFile(pathToOpen, 'utf-8');
-    app.addRecentDocument(pathToOpen);
-    sendWhenRendererReady(() => {
-      win.webContents.send('file:open', pathToOpen, content);
-    });
-    loadWithPendingFlag();
-  }
-  hardenWindow(win);
-}
-
-const IGNORED_DIRS = new Set([
-  'node_modules', 'dist', 'build', 'out', '.vite', '__pycache__',
-  'vendor', '.git', '.svn', 'coverage', '.next', '.nuxt',
-]);
-
-export async function scanDirectory(dirPath: string): Promise<FileEntry[]> {
-  const entries: FileEntry[] = [];
-  try {
-    const items = await fs.readdir(dirPath, { withFileTypes: true });
-    for (const item of items) {
-      if (item.name.startsWith('.') || IGNORED_DIRS.has(item.name)) continue;
-      const fullPath = path.join(dirPath, item.name);
-      if (item.isDirectory()) {
-        const children = await scanDirectory(fullPath);
-        if (children.length > 0) {
-          entries.push({ name: item.name, path: fullPath, isDirectory: true, children });
-        }
-      } else if (/\.(md|markdown)$/i.test(item.name)) {
-        entries.push({ name: item.name, path: fullPath, isDirectory: false });
-      }
-    }
-  } catch {
-    // Permission denied or similar
-  }
-  entries.sort((a, b) => {
-    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-    return a.name.localeCompare(b.name);
+    if (!checked.rootPath && !checked.filePath) return [];
+    return searchFiles(checked, query, isStale);
   });
-  return entries;
-}
-
-interface SearchResult {
-  filePath: string;
-  fileName: string;
-  matchLine?: string;
-  lineNumber?: number;
-  type: 'file' | 'content';
-}
-
-async function searchEverything(dirPath: string, query: string): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const files = await collectAllFiles(dirPath);
-
-  for (const file of files) {
-    const fileName = path.basename(file);
-
-    // File name match
-    if (fileName.toLowerCase().includes(query)) {
-      results.push({ filePath: file, fileName, type: 'file' });
-    }
-
-    // Content search
-    try {
-      const content = await fs.readFile(file, 'utf-8');
-      const lines = content.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].toLowerCase().includes(query)) {
-          results.push({
-            filePath: file,
-            fileName,
-            matchLine: lines[i].substring(0, 120),
-            lineNumber: i + 1,
-            type: 'content',
-          });
-          // Limit content matches per file
-          if (results.filter((r) => r.filePath === file && r.type === 'content').length >= 3) break;
-        }
-      }
-    } catch {
-      // Can't read file
-    }
-
-    // Limit total results
-    if (results.length >= 50) break;
-  }
-
-  // Sort: file name matches first, then content matches
-  results.sort((a, b) => {
-    if (a.type !== b.type) return a.type === 'file' ? -1 : 1;
-    return a.fileName.localeCompare(b.fileName);
-  });
-
-  return results;
-}
-
-async function collectAllFiles(dirPath: string): Promise<string[]> {
-  const files: string[] = [];
-  try {
-    const items = await fs.readdir(dirPath, { withFileTypes: true });
-    for (const item of items) {
-      if (item.name.startsWith('.') || IGNORED_DIRS.has(item.name)) continue;
-      const fullPath = path.join(dirPath, item.name);
-      if (item.isDirectory()) {
-        files.push(...await collectAllFiles(fullPath));
-      } else if (/\.(md|markdown)$/i.test(item.name)) {
-        files.push(fullPath);
-      }
-    }
-  } catch {
-    // skip
-  }
-  return files;
 }

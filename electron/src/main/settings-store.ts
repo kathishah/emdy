@@ -1,63 +1,21 @@
-import { ipcMain, app } from 'electron';
+import { ipcMain, app, BrowserWindow } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-
-interface Settings {
-  fontFamily: string;
-  theme: string;
-  colorTheme: string;
-  zoom: number;
-  contentWidth: string;
-}
-
-const defaults: Settings = {
-  fontFamily: 'sans',
-  theme: 'system',
-  colorTheme: 'warm',
-  zoom: 1.0,
-  contentWidth: 'wide',
-};
+import { writeJsonAtomic } from './atomic-write';
+import { sanitizeSettings, validateSetting, type Settings } from './settings-schema';
 
 const settingsPath = path.join(app.getPath('userData'), 'settings.json');
 
 function load(): Settings {
   try {
-    const data = fs.readFileSync(settingsPath, 'utf-8');
-    const parsed = { ...defaults, ...JSON.parse(data) } as Settings;
-    return sanitizeSettings(parsed);
+    return sanitizeSettings(JSON.parse(fs.readFileSync(settingsPath, 'utf-8')));
   } catch {
-    return { ...defaults };
+    return sanitizeSettings(null);
   }
 }
 
 function save(settings: Settings) {
-  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 });
-}
-
-const VALID_FONT_FAMILIES = new Set(['sans', 'serif', 'mono']);
-const VALID_THEMES = new Set(['light', 'dark', 'system']);
-const VALID_COLOR_THEMES = new Set(['warm', 'cool', 'neutral', 'fresh', 'neon']);
-const VALID_CONTENT_WIDTHS = new Set(['default', 'wide']);
-
-function sanitizeSettings(settings: Settings): Settings {
-  return {
-    fontFamily: validateSetting('fontFamily', settings.fontFamily) ? settings.fontFamily : defaults.fontFamily,
-    theme: validateSetting('theme', settings.theme) ? settings.theme : defaults.theme,
-    colorTheme: validateSetting('colorTheme', settings.colorTheme) ? settings.colorTheme : defaults.colorTheme,
-    zoom: validateSetting('zoom', settings.zoom) ? settings.zoom : defaults.zoom,
-    contentWidth: validateSetting('contentWidth', settings.contentWidth) ? settings.contentWidth : defaults.contentWidth,
-  };
-}
-
-function validateSetting(key: string, value: unknown): boolean {
-  switch (key) {
-    case 'fontFamily': return typeof value === 'string' && VALID_FONT_FAMILIES.has(value);
-    case 'theme': return typeof value === 'string' && VALID_THEMES.has(value);
-    case 'colorTheme': return typeof value === 'string' && VALID_COLOR_THEMES.has(value);
-    case 'zoom': return typeof value === 'number' && value >= 0.5 && value <= 3.0;
-    case 'contentWidth': return typeof value === 'string' && VALID_CONTENT_WIDTHS.has(value);
-    default: return false;
-  }
+  writeJsonAtomic(settingsPath, settings);
 }
 
 const current = load();
@@ -75,10 +33,16 @@ export function registerSettingsHandlers() {
     event.returnValue = { ...current };
   });
 
-  ipcMain.handle('settings:set', (_event, key: string, value: unknown) => {
+  ipcMain.handle('settings:set', (event, key: string, value: unknown) => {
     if (typeof key !== 'string' || !validateSetting(key, value)) return;
     (current as unknown as Record<string, unknown>)[key] = value;
     save(current);
+    // Other windows follow; the sender already applied it.
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('settings:changed', key, value);
+      }
+    }
   });
 }
 
@@ -114,7 +78,7 @@ function loadNudge(): NudgeState {
 }
 
 function saveNudge(state: NudgeState) {
-  fs.writeFileSync(nudgePath, JSON.stringify(state, null, 2), { mode: 0o600 });
+  writeJsonAtomic(nudgePath, state);
 }
 
 const nudge = loadNudge();

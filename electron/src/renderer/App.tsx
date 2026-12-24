@@ -21,9 +21,20 @@ import { useDisplaySettings } from './hooks/useDisplaySettings';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useFileWatcher } from './hooks/useFileWatcher';
 import { useFileNavigation } from './hooks/useFileNavigation';
+import { useWindowState } from './hooks/useWindowState';
 import type { FileEntry, NudgeState, OutlineHeading } from './lib/types';
 import { DEFAULT_CONTENT_WIDTH } from './lib/types';
+import { themes, type ColorTheme } from './lib/color-themes';
 import { perfMark, perfMeasure } from './lib/perf';
+import { parseDesignMd } from './lib/design-md';
+import { parseCssDesignMd } from './lib/css-tokens';
+import { prepareCopyHtml } from './lib/copy-html';
+import type { ViewTheme } from './lib/code-export';
+import { preparePrintPayload } from './lib/print-payload';
+import { exportNeedsRendering } from './lib/diagram-export';
+import { holdScrollPosition } from './lib/scroll-restore';
+import { isInsideFolder } from '../shared/paths';
+import { FILE_TOO_LARGE } from '../shared/read-errors';
 
 type FindMode = 'multi-persistent' | 'zero' | 'over-cap';
 
@@ -41,11 +52,25 @@ const FIND_FADE_MS = 250;
 
 const FIND_QUERY_DEBOUNCE_MS = 150;
 
+const RESTORE_SCROLL_HOLD_MS = 3000;
+
 let toastId = 0;
 
+// What a failed open says. Main's reason arrives only as the error's text; a
+// file over the size cap is the one worth naming.
+function openFailureMessage(error: unknown): string {
+  const tooLarge = error instanceof Error && error.message.includes(FILE_TOO_LARGE);
+  return tooLarge ? 'The file is larger than 10 MB' : 'Failed to open';
+}
+
+// The first file the sidebar lists. It shows a level's files before its
+// folders, while scanDirectory lists the folders first.
 function findFirstFile(entries: FileEntry[]): string | null {
+  const file = entries.find((entry) => !entry.isDirectory);
+  if (file) return file.path;
   for (const entry of entries) {
-    if (!entry.isDirectory) return entry.path;
+    const nested = entry.children ? findFirstFile(entry.children) : null;
+    if (nested) return nested;
   }
   return null;
 }
@@ -68,6 +93,8 @@ export function App() {
   const [aboutVisible, setAboutVisible] = useState(false);
   const [updateVisible, setUpdateVisible] = useState(false);
   const [updateReady, setUpdateReady] = useState<{ version: string; notes: string | null } | null>(null);
+  // Counts Check for Updates… picks, so a pick while the dialog is open checks again.
+  const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
   // 'checking' while awaiting main's reply; resolves to true (new window) or false (main window).
   const [pendingOpen, setPendingOpen] = useState<'checking' | boolean>('checking');
   const pendingShownAtRef = useRef<number>(Date.now());
@@ -101,7 +128,6 @@ export function App() {
   const markdownViewRef = useRef<MarkdownViewHandle | null>(null);
 
   const [findState, setFindState] = useState<FindState | null>(null);
-  const [matchPositions, setMatchPositions] = useState<number[]>([]);
   const [pulseNonce, setPulseNonce] = useState(0);
 
   const isFreshPickRef = useRef(false);
@@ -111,6 +137,22 @@ export function App() {
 
   const display = useDisplaySettings();
   const { announce, announceAssertive } = useAnnounce();
+  // Exports keep a light theme's code colors and recolor a dark theme's.
+  const viewTheme = useMemo<ViewTheme>(
+    () => ({ colors: display.resolvedColors, appearance: display.resolvedAppearance }),
+    [display.resolvedColors, display.resolvedAppearance]
+  );
+  // Both appearances, for diagrams whose own background calls for the other
+  // one. The active appearance is the resolved scale, so Neutral's diagrams keep
+  // the macOS accent; the other keeps the stock accent, which only shows when an
+  // authored background flips a diagram to it.
+  const palette = useMemo<ColorTheme>(
+    () => ({
+      ...(Object.hasOwn(themes, display.colorTheme) ? themes[display.colorTheme] : themes.warm),
+      [display.resolvedAppearance]: display.resolvedColors,
+    }),
+    [display.colorTheme, display.resolvedAppearance, display.resolvedColors]
+  );
 
   const closeFind = useCallback(() => {
     if (editDebounceRef.current) {
@@ -128,7 +170,6 @@ export function App() {
     fadeTimerRef.current = setTimeout(() => {
       fadeTimerRef.current = null;
       setFindState(null);
-      setMatchPositions([]);
     }, FIND_FADE_MS);
   }, []);
 
@@ -156,8 +197,7 @@ export function App() {
   }, []);
 
   const handleMatchesChanged = useCallback(
-    (count: number, isCapped: boolean, positions: number[]) => {
-      setMatchPositions(positions);
+    (count: number, isCapped: boolean) => {
       const pending = pendingLineNumberRef.current;
       pendingLineNumberRef.current = null;
       const wasFreshPick = isFreshPickRef.current;
@@ -359,53 +399,107 @@ export function App() {
   });
   const { reset: resetHistory, goBack, goForward } = nav;
 
-  const handleOpen = useCallback(async () => {
+  // Tell main what this window shows (see useWindowState). While a restored
+  // window is getting its scroll position back, report that position rather
+  // than wherever the page is mid-load.
+  const heldScrollRef = useRef<number | null>(null);
+  const getScrollTop = useCallback(
+    () => heldScrollRef.current ?? scrollContainerRef.current?.scrollTop ?? 0,
+    [],
+  );
+  useWindowState({ filePath, dirPath, scrollContainerRef, getScrollTop });
+
+  // A restored window goes back to where it was once its content is on screen.
+  useEffect(() => {
+    const top = heldScrollRef.current;
+    const scrollEl = scrollContainerRef.current;
+    const contentEl = contentRef.current;
+    if (top === null || pendingOpen !== false || !scrollEl || !contentEl) return;
+    return holdScrollPosition(scrollEl, contentEl, top, {
+      ms: RESTORE_SCROLL_HOLD_MS,
+      onDone: () => {
+        heldScrollRef.current = null;
+      },
+    });
+  }, [content, pendingOpen]);
+
+  // The open folder, through a ref for callbacks that run later than the
+  // render that made them: openHere once its dialog has closed, and the
+  // listeners below, which are registered once per effect run.
+  const dirPathRef = useRef(dirPath);
+  dirPathRef.current = dirPath;
+
+  const openHere = useCallback(async () => {
     try {
-      const hasContent = content !== null || dirPath !== null;
-      if (hasContent) {
-        await window.electronAPI.openDialogInNewWindow();
-        return;
-      }
       const result = await window.electronAPI.openDialog();
       if (!result) return;
       closeFind();
       if (result.type === 'file') {
+        // Same rule as a file from outside: one outside the open folder
+        // replaces the folder; one inside it keeps the sidebar.
+        const openFolder = dirPathRef.current;
+        if (openFolder !== null && !isInsideFolder(result.filePath, openFolder)) {
+          setDirEntries(null);
+          setDirPath(null);
+          setSidebarVisible(false);
+        }
         setContent(result.content);
         setFilePath(result.filePath);
         setFileDeleted(false);
         setFileError(null);
         resetHistory(result.filePath);
-        if (scrollContainerRef.current) {
-          scrollContainerRef.current.scrollTop = 0;
-        }
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
       } else {
         setDirEntries(result.entries);
         setDirPath(result.dirPath);
         setSidebarVisible(true);
-        if (result.entries.length === 0) {
+        const first = findFirstFile(result.entries);
+        if (!first) {
+          setContent(null);
+          setFilePath(null);
+          setFileDeleted(false);
+          setFileError(null);
           addToast('No Markdown files found in this directory', 'info');
-        } else {
-          const first = findFirstFile(result.entries);
-          if (first) {
-            const fileContent = await window.electronAPI.readFile(first);
-            setContent(fileContent);
-            setFilePath(first);
-            setFileDeleted(false);
-            setFileError(null);
-            resetHistory(first);
-            if (scrollContainerRef.current) {
-              scrollContainerRef.current.scrollTop = 0;
-            }
-          }
+          return;
         }
+        const fileContent = await window.electronAPI.readFile(first);
+        setContent(fileContent);
+        setFilePath(first);
+        setFileDeleted(false);
+        setFileError(null);
+        resetHistory(first);
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
       }
-    } catch {
-      addToast('Failed to open', 'error');
+    } catch (error) {
+      addToast(openFailureMessage(error), 'error');
     }
-  }, [addToast, closeFind, content, dirPath, resetHistory]);
+  }, [addToast, closeFind, resetHistory]);
+
+  const handleOpen = useCallback(async () => {
+    const hasContent = content !== null || dirPath !== null;
+    if (hasContent) {
+      try {
+        await window.electronAPI.openDialogInNewWindow();
+      } catch (error) {
+        addToast(openFailureMessage(error), 'error');
+      }
+      return;
+    }
+    await openHere();
+  }, [addToast, content, dirPath, openHere]);
+
+  // ⌘-click in the sidebar, and Open in New Window in a file's menu.
+  const handleOpenInNewWindow = useCallback(async (path: string) => {
+    try {
+      await window.electronAPI.openInNewWindow(path);
+    } catch (error) {
+      addToast(openFailureMessage(error), 'error');
+    }
+  }, [addToast]);
 
   const handleFileSelect = useCallback(async (path: string) => {
-    await nav.navigateTo(path);
+    const navigated = await nav.navigateTo(path);
+    if (!navigated) setFileError('Could not read the file.');
   }, [nav.navigateTo]);
 
   const handleFileSelectWithQuery = useCallback(
@@ -423,28 +517,31 @@ export function App() {
     [filePath, applyHighlight, nav.navigateTo]
   );
 
+  // Diagrams are re-rendered for print first; say so when that isn't instant.
+  const announceDiagramPrep = useCallback(() => {
+    if (exportNeedsRendering(contentRef.current)) addToast('Preparing diagrams…', 'info');
+  }, [addToast]);
+
   const handleExportPDF = useCallback(async () => {
-    if (!contentRef.current || !filePath) return;
-    const markdownBody = contentRef.current.querySelector('.markdown-body');
-    if (!markdownBody) return;
+    announceDiagramPrep();
+    const payload = await preparePrintPayload(contentRef.current, filePath, viewTheme);
+    if (!payload) return;
+    const result = await window.electronAPI.exportPDF(payload);
+    if (result === 'saved') addToast('PDF exported', 'success');
+    else if (result === 'failed') addToast('PDF export failed', 'error');
+  }, [addToast, announceDiagramPrep, filePath, viewTheme]);
 
-    // Clone and sanitize for print — strip flex layouts and fixed heights
-    const clone = markdownBody.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('*').forEach((el) => {
-      const s = (el as HTMLElement).style;
-      if (s.display === 'flex' || s.display === 'inline-flex') s.display = 'block';
-      if (s.height) s.height = 'auto';
-      if (s.maxHeight) s.maxHeight = 'none';
-      if (s.overflow === 'hidden') s.overflow = 'visible';
-    });
-    // Remove copy buttons from code blocks
-    clone.querySelectorAll('.code-block-copy').forEach((el) => el.remove());
-
-    const html = clone.innerHTML;
-    const title = filePath.split('/').pop() || 'document';
-    const ok = await window.electronAPI.exportPDF({ html, title });
-    if (ok) addToast('PDF exported', 'success');
-  }, [addToast, filePath]);
+  const handlePrint = useCallback(async () => {
+    announceDiagramPrep();
+    const payload = await preparePrintPayload(contentRef.current, filePath, viewTheme);
+    if (!payload) return;
+    try {
+      const result = await window.electronAPI.print(payload);
+      if (result === 'failed') addToast('Print failed', 'error');
+    } catch {
+      addToast('Print failed', 'error');
+    }
+  }, [addToast, announceDiagramPrep, filePath, viewTheme]);
 
   const handleFileContextMenu = useCallback((e: React.MouseEvent, path: string) => {
     e.preventDefault();
@@ -453,16 +550,19 @@ export function App() {
 
   const handleCopyHTML = useCallback(async () => {
     if (!contentRef.current) return;
-    const html = contentRef.current.innerHTML;
-    await window.electronAPI.writeClipboardHTML(html);
-    addToast('Copied to clipboard', 'success');
-  }, [addToast]);
+    announceDiagramPrep();
+    const html = await prepareCopyHtml(contentRef.current, viewTheme);
+    if (await window.electronAPI.writeClipboardHTML(html)) addToast('Copied to clipboard', 'success');
+    else addToast('Copy failed', 'error');
+  }, [addToast, announceDiagramPrep, viewTheme]);
 
   useFileWatcher(filePath, {
     onChanged: async (path) => {
       try {
         const fileContent = await window.electronAPI.readFile(path);
         setContent(fileContent);
+        setFileDeleted(false);
+        setFileError(null);
         addToast('File updated', 'info');
       } catch {
         setFileError('File changed but could not be re-read.');
@@ -641,7 +741,7 @@ export function App() {
       switch (event) {
         case 'open': handleOpen(); break;
         case 'export-pdf': handleExportPDF(); break;
-        case 'print': window.electronAPI.print(); break;
+        case 'print': handlePrint(); break;
         case 'find': handleOpenPalette(); break;
         case 'find-next': cycleMatchNext(); break;
         case 'find-previous': cycleMatchPrev(); break;
@@ -662,12 +762,25 @@ export function App() {
         case 'theme-cool': display.setColorTheme('cool'); break;
         case 'theme-neutral': display.setColorTheme('neutral'); break;
         case 'show-about': setAboutVisible(true); break;
-        case 'check-for-updates': setUpdateVisible(true); break;
+        // Forget any update shown earlier, so the dialog asks main what it has
+        // now, even when it's already open.
+        case 'check-for-updates': setUpdateReady(null); setUpdateCheckRequest((n) => n + 1); setUpdateVisible(true); break;
       }
     });
 
     const removeFileOpen = window.electronAPI.onFileOpen((path, fileContent) => {
       closeFind();
+      // Opened into a window that's still restoring, it starts at the top,
+      // not at the restored file's position.
+      heldScrollRef.current = null;
+      // A file from outside the open folder replaces the folder; a file
+      // inside it keeps the sidebar, which highlights it.
+      const openFolder = dirPathRef.current;
+      if (openFolder !== null && !isInsideFolder(path, openFolder)) {
+        setDirEntries(null);
+        setDirPath(null);
+        setSidebarVisible(false);
+      }
       setContent(fileContent);
       setFilePath(path);
       setFileDeleted(false);
@@ -681,36 +794,64 @@ export function App() {
 
     const removeDirOpen = window.electronAPI.onDirOpen(async (dirOpenPath, entries) => {
       closeFind();
+      // Opened into a window that's still restoring, its first file starts at
+      // the top too.
+      heldScrollRef.current = null;
       setDirEntries(entries);
       setDirPath(dirOpenPath);
       setSidebarVisible(true);
       clearPendingWithMinTime();
-      if (entries.length === 0) {
+      const first = findFirstFile(entries);
+      if (!first) {
+        // Nothing to show: don't leave the previous document under the new sidebar.
+        setContent(null);
+        setFilePath(null);
+        setFileDeleted(false);
+        setFileError(null);
         addToast('No Markdown files found in this directory', 'info');
-      } else {
-        const first = findFirstFile(entries);
-        if (first) {
-          try {
-            const fileContent = await window.electronAPI.readFile(first);
-            setContent(fileContent);
-            setFilePath(first);
-            setFileDeleted(false);
-            setFileError(null);
-            resetHistory(first);
-            if (scrollContainerRef.current) {
-              scrollContainerRef.current.scrollTop = 0;
-            }
-          } catch {
-            addToast('Failed to read file', 'error');
-          }
-        }
+        return;
+      }
+      try {
+        const fileContent = await window.electronAPI.readFile(first);
+        setContent(fileContent);
+        setFilePath(first);
+        setFileDeleted(false);
+        setFileError(null);
+        resetHistory(first);
+        if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+      } catch {
+        addToast('Failed to read file', 'error');
       }
     });
 
-    window.electronAPI.notifyRendererReady();
+    const removeDropRejected = window.electronAPI.onDropRejected(({ unsupported, unreadable }) => {
+      if (unsupported > 0) addToast('Emdy opens Markdown files and folders', 'info');
+      if (unreadable > 0) addToast("Couldn't read the dropped file", 'error');
+    });
 
-    return () => { removeMenu(); removeFileOpen(); removeDirOpen(); };
-  }, [handleOpen, handleExportPDF, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, goBack, goForward]);
+    const removeRestore = window.electronAPI.onWindowRestore((state) => {
+      closeFind();
+      if (state.dirPath !== null && state.entries !== null) {
+        setDirEntries(state.entries);
+        setDirPath(state.dirPath);
+        setSidebarVisible(true);
+      }
+      heldScrollRef.current = state.scrollTop > 0 ? state.scrollTop : null;
+      setContent(state.content);
+      setFilePath(state.filePath);
+      setFileDeleted(false);
+      setFileError(null);
+      resetHistory(state.filePath);
+      clearPendingWithMinTime();
+    });
+
+    // Main holds what it sends this window until now: a message that arrives
+    // before these listeners exist is lost. Saying so again when the effect
+    // re-runs is harmless.
+    window.electronAPI.reportReady();
+
+    return () => { removeMenu(); removeFileOpen(); removeDirOpen(); removeDropRejected(); removeRestore(); };
+  }, [handleOpen, handleExportPDF, handlePrint, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, goBack, goForward]);
 
   // Mouse back/forward buttons
   useEffect(() => {
@@ -736,6 +877,11 @@ export function App() {
     display.fontFamily === 'serif' ? 'var(--font-serif)' :
     'var(--font-mono)';
 
+  const designParsed = useMemo(
+    () => (content !== null ? parseDesignMd(content) ?? parseCssDesignMd(content, filePath) : null),
+    [content, filePath]
+  );
+
   const markdownStyle = useMemo(() => ({
     width: '100%',
     fontFamily: fontFamilyVar,
@@ -757,14 +903,14 @@ export function App() {
     if (fileDeleted) {
       return (
         <main id="main-content">
-          <EmptyState type="file-deleted" onAction={handleOpen} actionLabel="Open Another File" />
+          <EmptyState type="file-deleted" onAction={openHere} actionLabel="Open Another File" />
         </main>
       );
     }
     if (fileError) {
       return (
         <main id="main-content">
-          <EmptyState type="error" message={fileError} onAction={handleOpen} actionLabel="Open Another File" />
+          <EmptyState type="error" message={fileError} onAction={openHere} actionLabel="Open Another File" />
         </main>
       );
     }
@@ -808,7 +954,14 @@ export function App() {
             <MarkdownView
               ref={markdownViewRef}
               content={content}
+              designTokens={designParsed?.tokens ?? null}
+              // Tokens read from CSS are still in the document's code blocks, so
+              // only show them where a section heading names them.
+              designAppendix={designParsed?.source !== 'css'}
               colors={display.resolvedColors}
+              palette={palette}
+              contentWidth={display.contentWidth}
+              zoom={display.zoom}
               filePath={filePath}
               style={markdownStyle}
               contentRef={contentRef}
@@ -823,7 +976,6 @@ export function App() {
             contentRef={contentRef}
             scrollContainerRef={scrollContainerRef}
             contentWidth={display.contentWidth}
-            matchPositions={matchPositions}
             currentMatchIndex={findState?.currentIndex ?? null}
           />
         </div>
@@ -910,6 +1062,7 @@ export function App() {
         visible={updateVisible}
         onClose={() => setUpdateVisible(false)}
         readyVersion={updateReady}
+        checkRequest={updateCheckRequest}
       />
       <div className="main-layout">
         {dirEntries && (
@@ -920,6 +1073,7 @@ export function App() {
               rootPath={dirPath}
               onFileSelect={handleFileSelect}
               onFileContextMenu={handleFileContextMenu}
+              onOpenInNewWindow={handleOpenInNewWindow}
             />
           </nav>
         )}
@@ -931,9 +1085,11 @@ export function App() {
           x={contextMenu.x}
           y={contextMenu.y}
           filePath={contextMenu.filePath}
+          isOpenFile={contextMenu.filePath === filePath}
           onClose={() => setContextMenu(null)}
           onCopyHTML={handleCopyHTML}
           onExportPDF={handleExportPDF}
+          onOpenInNewWindow={handleOpenInNewWindow}
         />
       )}
     </div>

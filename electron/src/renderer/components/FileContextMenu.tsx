@@ -6,12 +6,14 @@ interface FileContextMenuProps {
   x: number;
   y: number;
   filePath: string;
+  isOpenFile: boolean;
   onClose: () => void;
   onCopyHTML: () => void;
   onExportPDF: () => void;
+  onOpenInNewWindow: (filePath: string) => void;
 }
 
-export function FileContextMenu({ x, y, filePath, onClose, onCopyHTML, onExportPDF }: FileContextMenuProps) {
+export function FileContextMenu({ x, y, filePath, isOpenFile, onClose, onCopyHTML, onExportPDF, onOpenInNewWindow }: FileContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusTrap(ref, true);
 
@@ -37,20 +39,25 @@ export function FileContextMenu({ x, y, filePath, onClose, onCopyHTML, onExportP
 
   return (
     <div className="context-menu" ref={ref} style={{ top: y, left: x }} role="menu">
-      <button className="context-menu-item" role="menuitem" onClick={() => { onCopyHTML(); onClose(); }}>
-        <Clipboard size={14} strokeWidth={1.5} />
-        Copy to Clipboard
-      </button>
-      <button className="context-menu-item" role="menuitem" onClick={() => { onExportPDF(); onClose(); }}>
-        <FileDown size={14} strokeWidth={1.5} />
-        Download as PDF
-      </button>
-      <div className="context-menu-separator" />
+      {/* Copy and PDF act on the open document, so they're offered only for it. */}
+      {isOpenFile && (
+        <>
+          <button className="context-menu-item" role="menuitem" onClick={() => { onCopyHTML(); onClose(); }}>
+            <Clipboard size={14} strokeWidth={1.5} />
+            Copy to Clipboard
+          </button>
+          <button className="context-menu-item" role="menuitem" onClick={() => { onExportPDF(); onClose(); }}>
+            <FileDown size={14} strokeWidth={1.5} />
+            Download as PDF
+          </button>
+          <div className="context-menu-separator" />
+        </>
+      )}
       <button className="context-menu-item" role="menuitem" onClick={() => { window.electronAPI.showItemInFolder(filePath); onClose(); }}>
         <FolderOpen size={14} strokeWidth={1.5} />
         Show in Finder
       </button>
-      <button className="context-menu-item" role="menuitem" onClick={() => { window.electronAPI.openInNewWindow(filePath); onClose(); }}>
+      <button className="context-menu-item" role="menuitem" onClick={() => { onOpenInNewWindow(filePath); onClose(); }}>
         <ExternalLink size={14} strokeWidth={1.5} />
         Open in New Window
       </button>

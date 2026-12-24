@@ -8,6 +8,14 @@ if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
   };
 }
 
+// jsdom has no canvas: its getContext logs "Not implemented" and returns null.
+// Return the null without the log; copy-html's color fallback relies on it.
+if (typeof HTMLCanvasElement !== 'undefined') {
+  HTMLCanvasElement.prototype.getContext = function getContext() {
+    return null;
+  };
+}
+
 afterEach(() => {
   cleanup();
 });
