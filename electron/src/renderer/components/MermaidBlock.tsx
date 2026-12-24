@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Copy, Image as ImageIcon } from 'lucide-react';
 import { errorMessage, getCachedDiagram, hasSize, renderDiagram, type DiagramResult } from '../lib/mermaid-render';
 import { DIAGRAM_FONT_SIZE, type DiagramTheme } from '../lib/mermaid-theme';
@@ -91,6 +91,42 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
     if (href) window.electronAPI.openExternal(href);
   }, []);
 
+  // A big diagram can scroll horizontally at the bottom of the block and at a
+  // twin scrollbar above it, so the reader doesn't have to reach the end of a
+  // tall diagram to scroll sideways. The top one appears only on overflow.
+  const blockRef = useRef<HTMLDivElement>(null);
+  const diagramRef = useRef<HTMLDivElement>(null);
+  const topScrollRef = useRef<HTMLDivElement>(null);
+  const [scrollContentWidth, setScrollContentWidth] = useState(0);
+  const [overflows, setOverflows] = useState(false);
+
+  useLayoutEffect(() => {
+    const block = blockRef.current;
+    const diagram = diagramRef.current;
+    if (!block || !diagram) return;
+    const measure = () => {
+      const style = getComputedStyle(block);
+      const pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const chrome = pad + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+      const width = diagram.offsetWidth;
+      setScrollContentWidth(width + pad);
+      setOverflows(width > block.offsetWidth - chrome);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(diagram);
+    return () => observer.disconnect();
+  }, [result && result.ok ? result.id : null]);
+
+  const syncScrollFrom = useCallback((source: 'top' | 'block') => {
+    const top = topScrollRef.current;
+    const block = blockRef.current;
+    if (!top || !block) return;
+    if (source === 'top' && block.scrollLeft !== top.scrollLeft) block.scrollLeft = top.scrollLeft;
+    if (source === 'block' && top.scrollLeft !== block.scrollLeft) top.scrollLeft = block.scrollLeft;
+  }, []);
+
   if (result && !result.ok) {
     return (
       <div className="mermaid-error-block" data-line={line}>
@@ -108,7 +144,23 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
   return (
     // A diagram that brings its own styles is drawn on its own surface and in
     // its own font; any other keeps the code-block look from the stylesheet.
-    <div {...blockProps} style={result?.authored ? { background: result.surface } : undefined}>
+    <>
+      {overflows && (
+        <div
+          className="mermaid-scrollbar-top"
+          ref={topScrollRef}
+          onScroll={() => syncScrollFrom('top')}
+          aria-hidden="true"
+        >
+          <div style={{ width: scrollContentWidth, height: 1 }} />
+        </div>
+      )}
+    <div
+      {...blockProps}
+      ref={blockRef}
+      style={result?.authored ? { background: result.surface } : undefined}
+      onScroll={() => syncScrollFrom('block')}
+    >
       <div className="code-block-actions">
         <button className="code-block-copy" onClick={handleCopySource} data-tooltip="Copy code" aria-label="Copy code">
           {copied === 'source' ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
@@ -129,6 +181,7 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
         // innerHTML: the minimap only resyncs when HTML elements are added.
         <div
           key={result.id}
+          ref={diagramRef}
           className="mermaid-diagram"
           // Width in em so the diagram scales with zoom like the text around
           // it. Capped at the column's zoom-1 width, so a diagram fits the
@@ -148,5 +201,6 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
         <div className="mermaid-loading" />
       )}
     </div>
+    </>
   );
 }

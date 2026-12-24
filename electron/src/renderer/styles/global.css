@@ -1559,6 +1559,18 @@ input:focus:not(:focus-visible),
 .mermaid-block::-webkit-scrollbar { width: 0; height: 8px; }
 .mermaid-block::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 .mermaid-block::-webkit-scrollbar-track { background: transparent; }
+
+/* A twin scrollbar above a tall diagram, so the reader doesn't have to reach
+   the bottom of the block to scroll sideways. */
+.mermaid-scrollbar-top {
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 10px;
+  margin-bottom: var(--space-1);
+}
+.mermaid-scrollbar-top::-webkit-scrollbar { height: 8px; }
+.mermaid-scrollbar-top::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.mermaid-scrollbar-top::-webkit-scrollbar-track { background: transparent; }
 .markdown-body pre::-webkit-scrollbar { width: 0; height: 0; }
 
 .code-block-copy {

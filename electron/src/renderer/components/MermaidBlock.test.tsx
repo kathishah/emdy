@@ -260,14 +260,17 @@ describe('Mermaid Gantt charts at the reading column\'s width', () => {
       widths.push(container.style.width);
       return { svg: SVG };
     });
-    // Like the browser's, it reports once when it starts observing.
+    // Like the browser's, it reports once when it starts observing, and a
+    // resize reaches every observer (the article's and each diagram's).
+    const observers: Array<(entries: { contentRect: { width: number } }[]) => void> = [];
     vi.stubGlobal(
       'ResizeObserver',
       class {
         callback: (entries: { contentRect: { width: number } }[]) => void;
         constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
           this.callback = callback;
-          resize = (width) => callback([{ contentRect: { width } }]);
+          observers.push(callback);
+          resize = (width) => observers.forEach((cb) => cb([{ contentRect: { width } }]));
         }
         observe(el: HTMLElement) {
           this.callback([{ contentRect: { width: el.clientWidth } }]);
