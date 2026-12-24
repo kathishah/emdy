@@ -25,6 +25,8 @@ import {
   focusedWindowHasFile,
   onWindowFocus,
   setWindowHasFile,
+  setWindowUnsaved,
+  confirmWindowClose,
 } from './windows';
 import { clearRecents, forgetRecent, onRecentsChange, recentPaths } from './recents';
 
@@ -208,6 +210,16 @@ app.on('open-file', (event, filePath) => {
 ipcMain.handle('menu:set-has-file', (event, hasFile: unknown) => {
   setWindowHasFile(event.sender, Boolean(hasFile));
   void rebuildMenu();
+});
+
+// The page's editor pushes its dirty state; the window's close guard reads it.
+ipcMain.handle('edit:set-unsaved', (event, unsaved: unknown) => {
+  setWindowUnsaved(event.sender, Boolean(unsaved));
+});
+
+// The page finished saving after a Save choice in the close dialog.
+ipcMain.handle('edit:close-confirmed', (event) => {
+  confirmWindowClose(event.sender);
 });
 
 // The menu describes the focused window, so it's rebuilt when focus moves or a

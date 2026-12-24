@@ -1083,6 +1083,164 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .toast-visible { opacity: 1; transform: translateY(0); }
 .toast-error { background: var(--error); color: white; }
 .toast-success { background: var(--success); color: white; }
+.toast-warning { background: #b07d2a; color: white; }
+
+/* ── Edit mode ────────────────────────────────────────────── */
+
+.toolbar-dirty-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b07d2a;
+  margin-left: var(--space-2);
+  vertical-align: middle;
+}
+
+.edit-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 5px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+
+.edit-toolbar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.edit-toolbar-btn:hover:not(:disabled) { background: var(--bg-tertiary, var(--border)); color: var(--text-primary); }
+.edit-toolbar-btn:disabled { opacity: 0.35; cursor: default; }
+
+.edit-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 var(--space-1);
+  flex-shrink: 0;
+}
+
+.edit-toolbar-spacer { flex: 1; }
+
+.edit-toolbar-seg {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.edit-toolbar-seg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.edit-toolbar-seg-btn.active { background: var(--accent); color: white; }
+
+.edit-toolbar-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.edit-toolbar-save:disabled { opacity: 0.45; cursor: default; }
+
+.edit-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  border-right: 1px solid var(--border);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+/* react-codemirror wraps .cm-editor in a theme div; both must fill the pane so
+   .cm-scroller overflows and scrolls instead of the editor growing past it. */
+.editor-pane > div:not(.edit-toolbar) { flex: 1; min-height: 0; }
+.editor-pane .cm-editor { height: 100%; font-size: 13px; }
+.editor-pane .cm-editor.cm-focused { outline: none; }
+.editor-pane .cm-scroller {
+  font-family: var(--font-mono);
+  line-height: 1.65;
+  overflow: auto;
+}
+.editor-pane .cm-panels { background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
+
+/* Editor scrollbars stay visible so long documents show their scroll position. */
+.editor-pane .cm-scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+.editor-pane .cm-scroller::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.editor-pane .cm-scroller::-webkit-scrollbar-track { background: transparent; }
+.editor-pane .cm-scroller::-webkit-scrollbar-corner { background: transparent; }
+
+.editor-divider {
+  width: 5px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+}
+.editor-divider:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.edit-preview { flex: 1; min-width: 0; }
+
+.edit-preview-pane { border-right: none; background: transparent; }
+
+/* Unsaved-changes dialog */
+.unsaved-modal {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  width: 380px;
+  max-width: calc(100vw - 48px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.unsaved-title { font-size: 15px; font-weight: 600; margin: 0 0 var(--space-2); color: var(--text-primary); }
+.unsaved-detail { font-size: 13px; color: var(--text-secondary); margin: 0 0 var(--space-4); line-height: 1.5; }
+.unsaved-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
+.unsaved-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.unsaved-btn:hover { background: var(--bg-tertiary, var(--border)); }
+.unsaved-btn.unsaved-primary { background: var(--accent); border-color: var(--accent); color: white; }
+.unsaved-btn.unsaved-primary:hover { filter: brightness(1.1); }
 
 .toast-close {
   display: flex;

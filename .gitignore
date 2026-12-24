@@ -45,3 +45,7 @@ CLAUDE.md
 design-docs/
 .superpowers/
 docs/superpowers/
+
+# Playwright e2e artifacts
+electron/test-results/
+electron/playwright-report/

@@ -30,6 +30,14 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
         { label: 'Clear Menu', enabled: recent.paths.length > 0, click: recent.clear },
       ],
     },
+    ...(hasFile ? [
+      { type: 'separator' as const },
+      {
+        label: 'Save',
+        accelerator: 'CmdOrCtrl+S',
+        click: () => sendEvent('file-save'),
+      },
+    ] : []),
     { type: 'separator' as const },
     { role: 'close' as const },
     ...(hasFile ? [
@@ -120,6 +128,12 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           label: 'Forward',
           accelerator: 'CmdOrCtrl+]',
           click: () => sendEvent('nav-forward'),
+        },
+        { type: 'separator' as const },
+        {
+          label: 'Toggle Edit Mode',
+          accelerator: 'CmdOrCtrl+E',
+          click: () => sendEvent('edit-toggle'),
         },
         { type: 'separator' as const },
         {

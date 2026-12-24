@@ -99,6 +99,9 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
   const topScrollRef = useRef<HTMLDivElement>(null);
   const [scrollContentWidth, setScrollContentWidth] = useState(0);
   const [overflows, setOverflows] = useState(false);
+  // The block's horizontal padding: the diagram must fit the content box, not
+  // the column, or a clamped diagram overflows by exactly the padding.
+  const [padX, setPadX] = useState(0);
 
   useLayoutEffect(() => {
     const block = blockRef.current;
@@ -108,6 +111,7 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
       const style = getComputedStyle(block);
       const pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
       const chrome = pad + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+      setPadX(pad);
       const width = diagram.offsetWidth;
       setScrollContentWidth(width + pad);
       setOverflows(width > block.offsetWidth - chrome);
@@ -184,13 +188,14 @@ export function MermaidBlock({ source, theme, columnWidth, line, fallback }: Mer
           ref={diagramRef}
           className="mermaid-diagram"
           // Width in em so the diagram scales with zoom like the text around
-          // it. Capped at the column's zoom-1 width, so a diagram fits the
-          // window without scrolling at 100% and genuinely grows past it at
+          // it. Capped at the block's zoom-1 content-box width (the column
+          // minus its padding), so a diagram fits the window without scrolling
+          // at 100% and genuinely grows past it at
           // higher zoom, where the block scrolls horizontally. The font is the
           // one Mermaid measured the labels in.
           style={{
             ...(result.width > 0
-              ? { width: `${Math.min(result.width, columnWidth ?? result.width) / DIAGRAM_FONT_SIZE}em` }
+              ? { width: `${Math.min(result.width, Math.max(1, (columnWidth ?? result.width) - padX)) / DIAGRAM_FONT_SIZE}em` }
               : {}),
             ...(result.authored ? { fontFamily: result.fontFamily } : {}),
           }}

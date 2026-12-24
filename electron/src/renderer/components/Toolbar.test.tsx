@@ -33,6 +33,9 @@ function renderToolbar(overrides: Partial<React.ComponentProps<typeof Toolbar>> 
     canGoForward: false,
     onBack: vi.fn(),
     onForward: vi.fn(),
+    editMode: false,
+    dirty: false,
+    onToggleEdit: vi.fn(),
     ...overrides,
   };
   return { ...render(<Toolbar {...props} />), props };
