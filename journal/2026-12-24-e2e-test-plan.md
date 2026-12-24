@@ -1,7 +1,7 @@
 # E2E Test Plan
 
 **Date**: 2026-12-24
-**Status**: In progress — harness scaffolding on `feat/edit`
+**Status**: Implemented — 34 scenarios green on `feat/edit`
 **Scope**: Regression safety net for fork features, starting with edit mode
 
 ## 1. Harness
@@ -61,7 +61,7 @@ width, and mermaid zoom so each fork feature has a visible regression net.
 | 11 | Watcher conflict | dirty buffer, modify file on disk | no silent overwrite; next save asks before overwriting |
 | 12 | Read-mode link nav | click `second.md` link in read mode | navigates; Back returns (also covers feature 2.2) |
 
-### 2.2 Link navigation + history (planned: `e2e/navigation.spec.ts`)
+### 2.2 Link navigation + history (`e2e/navigation.spec.ts`)
 
 | # | Scenario | Expected |
 |---|----------|----------|
@@ -71,7 +71,7 @@ width, and mermaid zoom so each fork feature has a visible regression net.
 | 4 | Cmd+click `.md` link | opens a new window (`app.windows().length` grows) |
 | 5 | Link outside allowed roots | toast, no navigation |
 
-### 2.3 Outline + minimap (planned: `e2e/panels.spec.ts`)
+### 2.3 Outline + minimap (`e2e/panels.spec.ts`)
 
 | # | Scenario | Expected |
 |---|----------|----------|
@@ -79,7 +79,7 @@ width, and mermaid zoom so each fork feature has a visible regression net.
 | 2 | Minimap toggle | minimap strip appears/disappears |
 | 3 | Settings persistence | toggling in Settings modal persists across relaunch (same userData dir) |
 
-### 2.4 Mermaid (planned: `e2e/mermaid.spec.ts`)
+### 2.4 Mermaid (`e2e/mermaid.spec.ts`)
 
 | # | Scenario | Expected |
 |---|----------|----------|
@@ -87,13 +87,26 @@ width, and mermaid zoom so each fork feature has a visible regression net.
 | 2 | Base fit | at 100% zoom diagram width ≤ column width, no h-scroll |
 | 3 | Zoom overflow | zoom in → diagram grows, `.mermaid-block` scrolls horizontally, top scrollbar appears |
 
-### 2.5 File opening / restore (planned: `e2e/opening.spec.ts`)
+### 2.5 File opening / restore (`e2e/opening.spec.ts`)
 
 | # | Scenario | Expected |
 |---|----------|----------|
 | 1 | CLI arg folder | sidebar lists folder entries |
 | 2 | CLI arg missing file | error/empty state |
-| 3 | Relaunch | previously open file restores (same userData dir) |
+| 3 | Relaunch | previously open file restores (same userData dir) — covered by panels' persistence test |
+
+
+### 2.6 Viewing / menu bar (`e2e/viewing.spec.ts`)
+
+| # | Scenario | Expected |
+|---|----------|----------|
+| 1 | Zoom In / Actual Size via View menu | zoom label updates (100% → 110% → 100%) |
+| 2 | Reading width buttons | default column narrower than fluid wide (window resized >760px first) |
+| 3 | Font menu items (Sans/Serif/Mono) | computed fontFamily changes per choice |
+| 4 | Theme menu items (Light/Dark) | `html.dark` class toggles |
+| 5 | Search button | command palette opens, Escape closes |
+| 6 | Settings button | modal opens, closes via its Close button |
+| 7 | Copy formatted | "Copied" toast (clipboard flavor is `text/html` only, so no readable text to assert) |
 
 ## 3. Non-goals
 
@@ -112,3 +125,16 @@ npm run test:e2e    # = npm run package && playwright test
 `npm run package` keeps `.vite/build` and `.vite/renderer` fresh so the
 bundles under test can't go stale. A faster inner loop is just
 `npx playwright test` when only test code changed.
+
+## 5. Bugs the harness caught
+
+- `MermaidBlock` clamped diagram width to the *column* (`article` content
+  box), but the svg lives inside `.mermaid-block`'s 16px padding — a clamped
+  diagram overflowed by ~32px at 100% zoom. Fixed by subtracting the measured
+  padding (`padX`) in the clamp.
+- `closeApp` deleting a caller-supplied `--user-data-dir` silently wiped the
+  persisted settings the relaunch test depends on — tracked via
+  `ownsUserData`.
+- `ELECTRON_RUN_AS_NODE=1` in the dev shell makes manual `Electron . file`
+  launches crash as plain Node; Playwright deletes it itself, so only manual
+  reproductions are affected.

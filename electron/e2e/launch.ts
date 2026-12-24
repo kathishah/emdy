@@ -10,6 +10,8 @@ export interface Launched {
   app: ElectronApplication;
   window: Page;
   userDataDir: string;
+  /** false when the caller supplied the dir — closeApp must not remove it. */
+  ownsUserData: boolean;
 }
 
 /**
@@ -22,15 +24,20 @@ export interface Launched {
  * Prereq: `npm run build:test` (or electron-forge start/package once) so
  * .vite/build and .vite/renderer exist.
  */
-export async function launchApp(fixturePath?: string, extraArgs: string[] = []): Promise<Launched> {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdy-e2e-'));
-  const args = ['.', `--user-data-dir=${userDataDir}`, ...extraArgs];
+export async function launchApp(
+  fixturePath?: string,
+  extraArgs: string[] = [],
+  userDataDir?: string,
+): Promise<Launched> {
+  const own = userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'emdy-e2e-'));
+  const args = ['.', `--user-data-dir=${own}`, ...extraArgs];
   if (fixturePath) args.push(fixturePath);
 
   const app = await electron.launch({ args, cwd: APP_DIR });
   const window = await app.firstWindow();
-  await window.waitForLoadState('domcontentloaded');
-  return { app, window, userDataDir };
+  // A bad launch path closes the pending window before the load finishes.
+  await window.waitForLoadState('domcontentloaded').catch(() => {});
+  return { app, window, userDataDir: own, ownsUserData: userDataDir === undefined };
 }
 
 /**
@@ -49,7 +56,7 @@ export async function clickMenuItem(app: ElectronApplication, label: string): Pr
   if (!clicked) throw new Error(`Menu item not found: ${label}`);
 }
 
-export async function closeApp({ app, userDataDir }: Launched) {
+export async function closeApp({ app, userDataDir, ownsUserData }: Launched) {
   // app.close() asks windows to close gracefully, which deadlocks on the
   // unsaved-changes guard's native dialog. Tests end by killing the process.
   try {
@@ -57,5 +64,15 @@ export async function closeApp({ app, userDataDir }: Launched) {
   } catch {
     // already gone
   }
-  fs.rmSync(userDataDir, { recursive: true, force: true });
+  if (ownsUserData) {
+    // The killed app may still be flushing files; retry briefly.
+    for (let i = 0; i < 10; i++) {
+      try {
+        fs.rmSync(userDataDir, { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  }
 }

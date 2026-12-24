@@ -142,3 +142,52 @@ test('read-mode link click navigates; Back returns', async () => {
   await win.getByRole('button', { name: 'Back' }).click();
   await expect(preview(win).locator('h1').first()).toHaveText('Fixture Document');
 });
+
+test('guard Save & Continue writes the file then navigates', async () => {
+  const file = path.join(dir, 'basic.md');
+  fs.copyFileSync(path.join(FIXTURES, 'second.md'), path.join(dir, 'second.md'));
+  const win = await launchTempFile('basic.md');
+  await clickMenuItem(launched!.app, 'Toggle Edit Mode');
+  await win.locator('.cm-content').click();
+  await win.keyboard.type('E2E unsaved text');
+  await win.locator('.edit-preview a', { hasText: 'second.md' }).click();
+  const dialog = win.locator('.unsaved-modal');
+  await dialog.getByRole('button', { name: /save/i }).click();
+  await expect(preview(win).locator('h1').first()).toHaveText('Second File');
+  expect(fs.readFileSync(file, 'utf8')).toContain('E2E unsaved text');
+});
+
+test('guard Discard navigates without writing', async () => {
+  const file = path.join(dir, 'basic.md');
+  fs.copyFileSync(path.join(FIXTURES, 'second.md'), path.join(dir, 'second.md'));
+  const win = await launchTempFile('basic.md');
+  const before = fs.readFileSync(file, 'utf8');
+  await clickMenuItem(launched!.app, 'Toggle Edit Mode');
+  await win.locator('.cm-content').click();
+  await win.keyboard.type('E2E unsaved text');
+  await win.locator('.edit-preview a', { hasText: 'second.md' }).click();
+  const dialog = win.locator('.unsaved-modal');
+  await dialog.getByRole('button', { name: /discard/i }).click();
+  await expect(preview(win).locator('h1').first()).toHaveText('Second File');
+  expect(fs.readFileSync(file, 'utf8')).toBe(before);
+});
+
+test('disk change while dirty is not clobbered; save asks before overwriting', async () => {
+  const file = path.join(dir, 'basic.md');
+  const win = await launchTempFile('basic.md');
+  await clickMenuItem(launched!.app, 'Toggle Edit Mode');
+  await win.locator('.cm-content').click();
+  await win.keyboard.type('MY BUFFER');
+  // External modification: watcher must not silently replace the buffer.
+  fs.writeFileSync(file, '# Externally rewritten\n');
+  await expect(win.locator('.cm-content')).toContainText('MY BUFFER');
+  // The watcher delivers the change on a debounce; wait for it before saving.
+  await win.waitForTimeout(2500);
+  // Next save surfaces the overwrite conflict.
+  await clickMenuItem(launched!.app, 'Save');
+  const dialog = win.locator('.unsaved-modal');
+  await expect(dialog).toContainText('changed on disk');
+  await dialog.getByRole('button', { name: /overwrite/i }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(fs.readFileSync(file, 'utf8')).toContain('MY BUFFER');
+});
