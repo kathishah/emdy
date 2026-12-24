@@ -1144,6 +1144,14 @@ export function App() {
                 className="editor-pane"
                 style={edit.layout === 'split' ? { width: `${splitRatio * 100}%` } : undefined}
               >
+                <EditToolbar
+                  layout={edit.layout}
+                  onLayout={edit.setLayout}
+                  onCommand={handleEditCommand}
+                  dirty={edit.dirty}
+                  canUndo={historyDepths[0]}
+                  canRedo={historyDepths[1]}
+                />
                 <EditorPane
                   value={edit.buffer}
                   onChange={edit.onChange}
@@ -1184,6 +1192,38 @@ export function App() {
                 />
               </div>
               )}
+            </div>
+          ) : edit.editMode && edit.layout === 'preview' ? (
+            <div className="editor-pane edit-preview-pane">
+              <EditToolbar
+                layout={edit.layout}
+                onLayout={edit.setLayout}
+                onCommand={handleEditCommand}
+                dirty={edit.dirty}
+                canUndo={historyDepths[0]}
+                canRedo={historyDepths[1]}
+              />
+              <div className={`content-area edit-preview${minimapVisible ? ' hide-scrollbar' : ''}`} ref={scrollContainerRef}>
+                <MarkdownView
+                  ref={markdownViewRef}
+                  content={content}
+                  designTokens={designParsed?.tokens ?? null}
+                  // Tokens read from CSS are still in the document's code blocks, so
+                  // only show them where a section heading names them.
+                  designAppendix={designParsed?.source !== 'css'}
+                  colors={display.resolvedColors}
+                  palette={palette}
+                  contentWidth={display.contentWidth}
+                  zoom={display.zoom}
+                  filePath={filePath}
+                  style={markdownStyle}
+                  contentRef={contentRef}
+                  highlight={highlight}
+                  onMatchesChanged={handleMatchesChanged}
+                  onNavigateFile={navigateWithGuard}
+                  onNavigateAnchor={nav.navigateAnchor}
+                />
+              </div>
             </div>
           ) : (
             <div className={`content-area${minimapVisible ? ' hide-scrollbar' : ''}`} ref={scrollContainerRef}>
@@ -1274,16 +1314,6 @@ export function App() {
             editMode={edit.editMode}
             dirty={edit.dirty}
             onToggleEdit={() => edit.toggleEdit()}
-          />
-        )}
-        {showToolbar && edit.editMode && (
-          <EditToolbar
-            layout={edit.layout}
-            onLayout={edit.setLayout}
-            onCommand={handleEditCommand}
-            dirty={edit.dirty}
-            canUndo={historyDepths[0]}
-            canRedo={historyDepths[1]}
           />
         )}
       </div>

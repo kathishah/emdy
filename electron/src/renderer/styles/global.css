@@ -1100,12 +1100,12 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .edit-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-1);
-  padding: 5px var(--space-4);
-  border-top: 1px solid var(--border);
+  padding: 5px var(--space-3);
+  border-bottom: 1px solid var(--border);
   background: var(--bg-secondary);
-  -webkit-app-region: no-drag;
-  overflow-x: auto;
+  flex-shrink: 0;
 }
 
 .edit-toolbar-btn {
@@ -1204,6 +1204,8 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .editor-divider:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 .edit-preview { flex: 1; min-width: 0; }
+
+.edit-preview-pane { border-right: none; background: transparent; }
 
 /* Unsaved-changes dialog */
 .unsaved-modal {
