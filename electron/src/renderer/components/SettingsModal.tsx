@@ -11,6 +11,10 @@ interface SettingsModalProps {
   systemAccentColor?: string;
   onThemeChange: (theme: AppTheme) => void;
   onColorThemeChange: (colorTheme: ColorThemeName) => void;
+  minimap: boolean;
+  outline: boolean;
+  onToggleMinimap: (on: boolean) => void;
+  onToggleOutline: (on: boolean) => void;
 }
 
 const appearances: { value: AppTheme; label: string }[] = [
@@ -35,6 +39,10 @@ export function SettingsModal({
   systemAccentColor,
   onThemeChange,
   onColorThemeChange,
+  minimap,
+  outline,
+  onToggleMinimap,
+  onToggleOutline,
 }: SettingsModalProps) {
   const { mounted, active } = useTransition(visible);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -96,6 +104,28 @@ export function SettingsModal({
                 {a.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="settings-section">
+          <label className="settings-label">Panels</label>
+          <div className="settings-options settings-grid-2">
+            <button
+              className={`settings-option${minimap ? ' active' : ''}`}
+              onClick={() => onToggleMinimap(!minimap)}
+              role="checkbox"
+              aria-checked={minimap}
+            >
+              Minimap
+            </button>
+            <button
+              className={`settings-option${outline ? ' active' : ''}`}
+              onClick={() => onToggleOutline(!outline)}
+              role="checkbox"
+              aria-checked={outline}
+            >
+              Outline
+            </button>
           </div>
         </div>
 

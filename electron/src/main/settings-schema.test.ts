@@ -3,8 +3,8 @@ import { defaults, sanitizeSettings } from './settings-schema';
 
 describe('sanitizeSettings', () => {
   it('keeps valid values', () => {
-    expect(sanitizeSettings({ fontFamily: 'mono', theme: 'dark', colorTheme: 'cool', zoom: 1.5, contentWidth: 'wide' }))
-      .toEqual({ fontFamily: 'mono', theme: 'dark', colorTheme: 'cool', zoom: 1.5, contentWidth: 'wide' });
+    expect(sanitizeSettings({ fontFamily: 'mono', theme: 'dark', colorTheme: 'cool', zoom: 1.5, contentWidth: 'wide', minimap: false, outline: false }))
+      .toEqual({ fontFamily: 'mono', theme: 'dark', colorTheme: 'cool', zoom: 1.5, contentWidth: 'wide', minimap: false, outline: false });
   });
 
   it('replaces only the invalid values with defaults', () => {

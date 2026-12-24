@@ -83,8 +83,6 @@ export function App() {
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [searchVisible, setSearchVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
-  const [outlineVisible, setOutlineVisible] = useState(true);
-  const [minimapVisible, setMinimapVisible] = useState(true);
   const [fileDeleted, setFileDeleted] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -137,6 +135,8 @@ export function App() {
 
   const display = useDisplaySettings();
   const { announce, announceAssertive } = useAnnounce();
+  const outlineVisible = display.outline;
+  const minimapVisible = display.minimap;
   // Exports keep a light theme's code colors and recolor a dark theme's.
   const viewTheme = useMemo<ViewTheme>(
     () => ({ colors: display.resolvedColors, appearance: display.resolvedAppearance }),
@@ -751,7 +751,7 @@ export function App() {
         case 'nav-back': goBack(); break;
         case 'nav-forward': goForward(); break;
         case 'toggle-sidebar': setSidebarVisible((v) => !v); break;
-        case 'toggle-minimap': setMinimapVisible((v) => !v); break;
+        case 'toggle-minimap': display.setMinimap(!display.minimap); break;
         case 'font-sans': display.setFontFamily('sans'); break;
         case 'font-serif': display.setFontFamily('serif'); break;
         case 'font-mono': display.setFontFamily('mono'); break;
@@ -1022,9 +1022,9 @@ export function App() {
             onToggleSidebar={() => setSidebarVisible((v) => !v)}
             outlineVisible={outlineVisible}
             hasOutline={outlineHeadings.length > 0}
-            onToggleOutline={() => setOutlineVisible((v) => !v)}
+            onToggleOutline={() => display.setOutline(!display.outline)}
             minimapVisible={minimapVisible}
-            onToggleMinimap={() => setMinimapVisible((v) => !v)}
+            onToggleMinimap={() => display.setMinimap(!display.minimap)}
             onSearch={handleOpenPalette}
             onExportPDF={handleExportPDF}
             onCopyHTML={handleCopyHTML}
@@ -1053,6 +1053,10 @@ export function App() {
         systemAccentColor={display.systemAccentColor}
         onThemeChange={display.setTheme}
         onColorThemeChange={display.setColorTheme}
+        minimap={display.minimap}
+        outline={display.outline}
+        onToggleMinimap={display.setMinimap}
+        onToggleOutline={display.setOutline}
       />
       <AboutDialog
         visible={aboutVisible}

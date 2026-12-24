@@ -119,12 +119,14 @@ const LANGUAGE_PATTERN = /language-(\w+)/;
 const COLUMN_WIDTH_SETTLE_MS = 200;
 
 /** The article's content width in CSS px at zoom 1, which Mermaid lays Gantt
- * charts out in. The setting's width when it measures nothing (jsdom, a hidden window). */
+ * charts out in. A `default` column widens with zoom, so it divides it back
+ * out; a `wide` column is fluid and doesn't, so it measures straight. The
+ * setting's width when it measures nothing (jsdom, a hidden window). */
 function measureColumnWidth(article: HTMLElement | null, contentWidth: ContentWidth, zoom: number): number {
   if (article) {
     const style = getComputedStyle(article);
     const box = article.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-    const width = box / zoom;
+    const width = contentWidth === 'wide' ? box : box / zoom;
     if (box > 0 && Number.isFinite(width)) return Math.max(1, Math.round(width));
   }
   return CONTENT_WIDTHS[contentWidth];

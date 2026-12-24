@@ -18,6 +18,10 @@ function normalizeContentWidth(value: unknown): ContentWidth {
   return value === 'default' ? 'default' : 'wide';
 }
 
+function normalizeFlag(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : true;
+}
+
 export function useDisplaySettings() {
   const [settings, setSettings] = useState<DisplaySettings>(() => {
     let saved: Partial<DisplaySettings> = {};
@@ -32,6 +36,8 @@ export function useDisplaySettings() {
       colorTheme: saved.colorTheme || 'warm',
       zoom: saved.zoom || 1.0,
       contentWidth: normalizeContentWidth(saved.contentWidth),
+      minimap: normalizeFlag(saved.minimap),
+      outline: normalizeFlag(saved.outline),
     };
     // Apply theme synchronously so the first paint uses the correct colors
     applyTheme(next.colorTheme, resolveAppearance(next.theme));
@@ -56,13 +62,17 @@ export function useDisplaySettings() {
           colorTheme: saved.colorTheme || 'warm',
           zoom: saved.zoom || 1.0,
           contentWidth: normalizeContentWidth(saved.contentWidth),
+          minimap: normalizeFlag(saved.minimap),
+          outline: normalizeFlag(saved.outline),
         };
         if (
           prev.fontFamily === next.fontFamily &&
           prev.theme === next.theme &&
           prev.colorTheme === next.colorTheme &&
           prev.zoom === next.zoom &&
-          prev.contentWidth === next.contentWidth
+          prev.contentWidth === next.contentWidth &&
+          prev.minimap === next.minimap &&
+          prev.outline === next.outline
         ) return prev;
         return next;
       });
@@ -124,6 +134,16 @@ export function useDisplaySettings() {
     window.electronAPI.setSetting('contentWidth', contentWidth);
   }, []);
 
+  const setMinimap = useCallback((minimap: boolean) => {
+    setSettings((s) => ({ ...s, minimap }));
+    window.electronAPI.setSetting('minimap', minimap);
+  }, []);
+
+  const setOutline = useCallback((outline: boolean) => {
+    setSettings((s) => ({ ...s, outline }));
+    window.electronAPI.setSetting('outline', outline);
+  }, []);
+
   const zoomIn = useCallback(() => {
     setSettings((s) => {
       const zoom = Math.min(s.zoom + ZOOM_STEP, ZOOM_MAX);
@@ -156,6 +176,8 @@ export function useDisplaySettings() {
     setTheme,
     setColorTheme,
     setContentWidth,
+    setMinimap,
+    setOutline,
     zoomIn,
     zoomOut,
     resetZoom,

@@ -23,6 +23,8 @@ export interface DisplaySettings {
   colorTheme: ColorThemeName;
   zoom: number;
   contentWidth: ContentWidth;
+  minimap: boolean;
+  outline: boolean;
 }
 
 export interface NudgeState {

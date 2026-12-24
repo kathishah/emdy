@@ -1174,6 +1174,7 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 
 .settings-options { display: flex; gap: var(--space-2); }
 .settings-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); }
+.settings-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); }
 
 .settings-option {
   display: flex;
@@ -1614,6 +1615,8 @@ input:focus:not(:focus-visible),
   border-radius: var(--radius-md);
   padding: var(--space-4);
   margin-bottom: var(--space-4);
+  /* A diagram scales with zoom; at high zoom it can outgrow the column and scrolls. */
+  overflow-x: auto;
 }
 
 /* Hover actions sit where a code block's copy button does. */
@@ -1630,7 +1633,6 @@ input:focus:not(:focus-visible),
 .mermaid-block:hover .code-block-copy:disabled { opacity: 0.4; cursor: default; }
 
 .mermaid-diagram {
-  max-width: 100%;
   margin: 0 auto;
   /* DIAGRAM_FONT_FAMILY in lib/mermaid-theme.ts, the font Mermaid measures
      labels in; an authored diagram sets its own inline. */

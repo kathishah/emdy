@@ -10,7 +10,7 @@ vi.mock('../lib/theme-provider', async (importOriginal) => {
   return { ...actual, applyTheme: vi.fn(actual.applyTheme) };
 });
 
-const saved: DisplaySettings = { fontFamily: 'sans', theme: 'light', colorTheme: 'warm', zoom: 1, contentWidth: 'default' };
+const saved: DisplaySettings = { fontFamily: 'sans', theme: 'light', colorTheme: 'warm', zoom: 1, contentWidth: 'default', minimap: true, outline: true };
 const unsubscribe = vi.fn();
 
 // What the hook asks main for, and what it listens to.

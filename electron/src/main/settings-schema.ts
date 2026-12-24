@@ -8,6 +8,8 @@ export interface Settings {
   colorTheme: string;
   zoom: number;
   contentWidth: string;
+  minimap: boolean;
+  outline: boolean;
 }
 
 export const defaults: Settings = {
@@ -16,6 +18,8 @@ export const defaults: Settings = {
   colorTheme: 'warm',
   zoom: 1.0,
   contentWidth: 'wide',
+  minimap: true,
+  outline: true,
 };
 
 const VALID_FONT_FAMILIES = new Set(['sans', 'serif', 'mono']);
@@ -30,6 +34,8 @@ export function validateSetting(key: string, value: unknown): boolean {
     case 'colorTheme': return typeof value === 'string' && VALID_COLOR_THEMES.has(value);
     case 'zoom': return typeof value === 'number' && value >= 0.5 && value <= 3.0;
     case 'contentWidth': return typeof value === 'string' && VALID_CONTENT_WIDTHS.has(value);
+    case 'minimap': return typeof value === 'boolean';
+    case 'outline': return typeof value === 'boolean';
     default: return false;
   }
 }

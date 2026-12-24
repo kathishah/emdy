@@ -78,6 +78,10 @@ describe('icon buttons use the toolbar tooltip', () => {
         colorTheme="warm"
         onThemeChange={vi.fn()}
         onColorThemeChange={vi.fn()}
+        minimap
+        outline
+        onToggleMinimap={vi.fn()}
+        onToggleOutline={vi.fn()}
       />
     );
     expect(iconButtonTooltips()).toEqual([['Close', 'end']]);
@@ -137,6 +141,10 @@ describe('Settings', () => {
           colorTheme="warm"
           onThemeChange={vi.fn()}
           onColorThemeChange={vi.fn()}
+          minimap
+          outline
+          onToggleMinimap={vi.fn()}
+          onToggleOutline={vi.fn()}
         />
       );
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
@@ -150,7 +158,7 @@ describe('Settings', () => {
   });
 
   it('gives focus back to the button that opened it when it closes', () => {
-    const props = { onClose: vi.fn(), theme: 'system', colorTheme: 'warm', onThemeChange: vi.fn(), onColorThemeChange: vi.fn() } as const;
+    const props = { onClose: vi.fn(), theme: 'system', colorTheme: 'warm', onThemeChange: vi.fn(), onColorThemeChange: vi.fn(), minimap: true, outline: true, onToggleMinimap: vi.fn(), onToggleOutline: vi.fn() } as const;
     const view = (visible: boolean) => (
       <>
         <button>Settings</button>
