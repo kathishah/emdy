@@ -43,10 +43,10 @@ test('back and forward walk the in-window history', async () => {
   await preview(win).locator('a', { hasText: 'second.md' }).click();
   await expect(preview(win).locator('h1').first()).toHaveText('Second File');
 
-  await win.getByRole('button', { name: 'Back' }).click();
+  await clickMenuItem(launched!.app, 'Back');
   await expect(preview(win).locator('h1').first()).toHaveText('Fixture Document');
 
-  await win.getByRole('button', { name: 'Forward' }).click();
+  await clickMenuItem(launched!.app, 'Forward');
   await expect(preview(win).locator('h1').first()).toHaveText('Second File');
 });
 
@@ -55,8 +55,14 @@ test('anchor link scrolls in place and joins history', async () => {
   await preview(win).locator('a', { hasText: 'go to bottom' }).click();
   // URL-less in-place scroll: the bottom heading is now in view.
   await expect(preview(win).locator('h2', { hasText: 'Bottom' }).first()).toBeInViewport();
-  await win.getByRole('button', { name: 'Back' }).click();
+  await clickMenuItem(launched!.app, 'Back');
   await expect(preview(win).locator('h1').first()).toBeInViewport();
+});
+
+test('a GitHub-slugged TOC link scrolls to its section', async () => {
+  const win = await launchTempFile('toc.md', 'toc.md');
+  await preview(win).locator('a', { hasText: 'Setup & Install' }).click();
+  await expect(preview(win).locator('h2', { hasText: 'Setup & Install' }).first()).toBeInViewport();
 });
 
 test('cmd+click a .md link opens a new window', async () => {

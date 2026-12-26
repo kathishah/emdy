@@ -49,9 +49,9 @@ test('outline toggle hides and shows the panel', async () => {
 test('minimap toggle hides and shows the minimap', async () => {
   const win = await launchTempFile('anchors.md');
   await expect(win.locator('.minimap.open')).toBeVisible();
-  await clickMenuItem(launched!.app, 'Toggle Minimap');
+  await win.keyboard.press('Shift+Meta+m');
   await expect(win.locator('.minimap.open')).toHaveCount(0);
-  await clickMenuItem(launched!.app, 'Toggle Minimap');
+  await win.keyboard.press('Shift+Meta+m');
   await expect(win.locator('.minimap.open')).toBeVisible();
 });
 
@@ -59,7 +59,7 @@ test('panel choices persist across relaunch via settings', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdy-e2e-ud-'));
   try {
     const win = await launchTempFile('anchors.md', userDataDir);
-    await win.getByRole('button', { name: 'Settings' }).click();
+    await clickMenuItem(launched!.app, 'Settings…');
     // Panels section toggles in the settings modal.
     const modal = win.locator('[role="dialog"]');
     const minimapToggle = modal.getByRole('checkbox', { name: 'Minimap' });

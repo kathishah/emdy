@@ -29,81 +29,90 @@ test.afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('zoom menu items change the zoom label and text size', async () => {
+test('zoom menu items change the text size', async () => {
   const win = await launchTempFile('basic.md');
-  const label = win.getByRole('button', { name: /Zoom reset, currently/ });
-  await expect(label).toHaveAttribute('aria-label', 'Zoom reset, currently 100%');
+  const size = () => body(win).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const initial = await size();
 
   await clickMenuItem(launched!.app, 'Zoom In');
-  await expect(label).toHaveAttribute('aria-label', 'Zoom reset, currently 110%');
+  await expect.poll(size).toBeGreaterThan(initial);
 
-  await clickMenuItem(launched!.app, 'Actual Size');
-  await expect(label).toHaveAttribute('aria-label', 'Zoom reset, currently 100%');
+  await clickMenuItem(launched!.app, 'Reset Zoom');
+  await expect.poll(size).toBe(initial);
 });
 
-test('reading width buttons switch between default and wide', async () => {
+test('reading width menu items switch between default and wide', async () => {
   const win = await launchTempFile('basic.md');
   // Wide enough that the default column is narrower than the fluid one.
   await launched!.app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(1600, 1000);
   });
   await expect.poll(async () => body(win).evaluate((el) => (el as HTMLElement).offsetWidth)).toBeGreaterThan(760);
-  const wide = win.getByRole('button', { name: 'Wide reading width' });
-  const normal = win.getByRole('button', { name: 'Default reading width' });
-  // Fork default: wide.
-  await expect(wide).toHaveAttribute('aria-pressed', 'true');
 
   const articleWidth = () => body(win).evaluate((el) => (el as HTMLElement).offsetWidth);
+  // Fork default: wide.
   const wideWidth = await articleWidth();
 
-  await normal.click();
-  await expect(normal).toHaveAttribute('aria-pressed', 'true');
+  await clickMenuItem(launched!.app, 'Default Reading Width');
   expect(await articleWidth()).toBeLessThan(wideWidth);
 
-  await wide.click();
-  await expect(wide).toHaveAttribute('aria-pressed', 'true');
+  await clickMenuItem(launched!.app, 'Wide Reading Width');
   expect(await articleWidth()).toBe(wideWidth);
 });
 
-test('font menu items restyle the document', async () => {
+test('font options in settings restyle the document', async () => {
   const win = await launchTempFile('basic.md');
   const fontOf = () => body(win).evaluate((el) => getComputedStyle(el).fontFamily);
+  const modal = win.locator('.settings-overlay.active');
+  const pick = async (name: string) => {
+    await clickMenuItem(launched!.app, 'Settings…');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('radio', { name }).click();
+    await win.keyboard.press('Escape');
+  };
 
   const initial = await fontOf();
-  await clickMenuItem(launched!.app, 'Monospace Font');
+  await pick('Mono font');
   const mono = await fontOf();
   expect(mono).not.toBe(initial);
-  await clickMenuItem(launched!.app, 'Serif Font');
+  await pick('Serif font');
   const serif = await fontOf();
   expect(serif).not.toBe(mono);
-  await clickMenuItem(launched!.app, 'Sans Serif Font');
+  await pick('Sans font');
   expect(await fontOf()).toBe(initial);
 });
 
-test('theme menu items switch light and dark', async () => {
+test('appearance options in settings switch light and dark', async () => {
   const win = await launchTempFile('basic.md');
   const isDark = () => win.evaluate(() => document.documentElement.classList.contains('dark'));
+  const modal = win.locator('.settings-overlay.active');
+  const pick = async (name: string) => {
+    await clickMenuItem(launched!.app, 'Settings…');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('radio', { name, exact: true }).click();
+    await win.keyboard.press('Escape');
+  };
 
-  await clickMenuItem(launched!.app, 'Dark Theme');
+  await pick('Dark');
   expect(await isDark()).toBe(true);
-  await clickMenuItem(launched!.app, 'Light Theme');
+  await pick('Light');
   expect(await isDark()).toBe(false);
 });
 
-test('search button opens the command palette', async () => {
+test('the Find menu item opens the command palette', async () => {
   for (const n of ['basic.md', 'second.md']) fs.copyFileSync(path.join(FIXTURES, n), path.join(dir, n));
   launched = await launchApp(dir);
   const win = launched.window;
   await expect(win.locator('.sidebar-tree')).toBeVisible();
-  await win.getByRole('button', { name: 'Search files' }).click();
+  await clickMenuItem(launched!.app, 'Find...');
   await expect(win.locator('.command-palette-overlay.active')).toBeVisible();
   await win.keyboard.press('Escape');
   await expect(win.locator('.command-palette-overlay.active')).toHaveCount(0);
 });
 
-test('settings button opens and closes the settings modal', async () => {
+test('the Settings menu item opens and closes the settings modal', async () => {
   const win = await launchTempFile('basic.md');
-  await win.getByRole('button', { name: 'Settings' }).click();
+  await clickMenuItem(launched!.app, 'Settings…');
   const modal = win.locator('.settings-overlay.active');
   await expect(modal).toBeVisible();
   await win.keyboard.press('Escape');
@@ -133,7 +142,7 @@ test('line numbers toggle, align after zoom, persist, and stay out of document c
   await clickMenuItem(current.app, 'Zoom In');
   await expect.poll(alignmentError).toBeLessThan(1);
   await expect(win.locator('.minimap .line-number-gutter')).toHaveCount(0);
-  await win.getByRole('button', { name: 'Copy to clipboard' }).click();
+  await clickMenuItem(current.app, 'Copy as Formatted Text');
   await expect(win.locator('.toast')).toContainText('Copied');
   const html = await current.app.evaluate(async ({ clipboard }) => {
     const items = await clipboard.read();
@@ -154,6 +163,6 @@ test('line numbers toggle, align after zoom, persist, and stay out of document c
 
 test('copy formatted writes to the clipboard and confirms', async () => {
   const win = await launchTempFile('basic.md');
-  await win.getByRole('button', { name: 'Copy to clipboard' }).click();
+  await clickMenuItem(launched!.app, 'Copy as Formatted Text');
   await expect(win.locator('.toast')).toContainText('Copied');
 });

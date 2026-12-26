@@ -1295,34 +1295,15 @@ export function App() {
       }}>
         {showToolbar && (
           <Toolbar
-            zoom={display.zoom}
-            fontFamily={display.fontFamily}
             fileName={filePath ? filePath.split('/').pop() || null : null}
             filePath={filePath}
             onFileContextMenu={handleFileContextMenu}
-            onZoomIn={display.zoomIn}
-            onZoomOut={display.zoomOut}
-            onZoomReset={display.resetZoom}
-            onFontChange={display.setFontFamily}
-            contentWidth={display.contentWidth}
-            onContentWidthChange={display.setContentWidth}
-            sidebarVisible={sidebarVisible}
-            hasSidebar={dirEntries !== null}
-            onToggleSidebar={() => setSidebarVisible((v) => !v)}
             outlineVisible={outlineVisible}
             hasOutline={outlineHeadings.length > 0}
             onToggleOutline={() => display.setOutline(!display.outline)}
             minimapVisible={minimapVisible}
             onToggleMinimap={() => display.setMinimap(!display.minimap)}
-            onSearch={handleOpenPalette}
-            onExportPDF={handleExportPDF}
-            onCopyHTML={handleCopyHTML}
-            onOpenSettings={() => setSettingsVisible(true)}
             hasContent={content !== null}
-            canGoBack={nav.canGoBack}
-            canGoForward={nav.canGoForward}
-            onBack={guardedGoBack}
-            onForward={guardedGoForward}
             editMode={edit.editMode}
             dirty={edit.dirty}
             onToggleEdit={() => edit.toggleEdit()}

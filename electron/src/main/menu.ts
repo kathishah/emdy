@@ -151,6 +151,7 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
         {
           label: 'Toggle Edit Mode',
           accelerator: 'CmdOrCtrl+E',
+          enabled: hasFile,
           click: () => sendEvent('edit-toggle'),
         },
         { type: 'separator' as const },

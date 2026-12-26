@@ -139,7 +139,7 @@ test('read-mode link click navigates; Back returns', async () => {
   const win = await launchTempFile('basic.md');
   await preview(win).locator('a', { hasText: 'second.md' }).click();
   await expect(preview(win).locator('h1').first()).toHaveText('Second File');
-  await win.getByRole('button', { name: 'Back' }).click();
+  await clickMenuItem(launched!.app, 'Back');
   await expect(preview(win).locator('h1').first()).toHaveText('Fixture Document');
 });
 

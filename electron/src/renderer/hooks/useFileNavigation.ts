@@ -11,6 +11,7 @@ import {
   saveScroll,
   type NavHistory,
 } from '../lib/nav-history';
+import { findAnchorTarget } from '../lib/anchor';
 
 const ANCHOR_RETRY_FRAMES = 10;
 
@@ -50,7 +51,7 @@ function baseName(path: string): string {
 }
 
 function findHeading(id: string): HTMLElement | null {
-  return document.getElementById(id) ?? document.getElementById(id.toLowerCase());
+  return findAnchorTarget(document, id);
 }
 
 function scrollHeadingIntoView(el: HTMLElement) {

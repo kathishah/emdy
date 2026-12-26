@@ -172,6 +172,17 @@ describe('useFileNavigation', () => {
     expect(hook.result.current.canGoBack).toBe(false);
   });
 
+  it('navigateAnchor finds a heading whose id is written in another slug dialect', () => {
+    const { hook } = setup();
+    // A GitHub-slugged TOC writes a--b for "A & B"; an older Emdy TOC or a
+    // hand-written one may write a-b. The dash-collapsed fallback matches.
+    const target = addHeading('a--b');
+    act(() => hook.result.current.reset('/n/a.md'));
+    act(() => hook.result.current.navigateAnchor('a-b'));
+    expect(scrollSpy.mock.instances.at(-1)).toBe(target);
+    expect(hook.result.current.canGoBack).toBe(true);
+  });
+
   it('navigateTo(path, anchor) loads the file and scrolls to the heading once it exists', async () => {
     const { hook, show } = setup();
     let heading: HTMLElement | null = null;

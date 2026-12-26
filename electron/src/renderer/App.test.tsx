@@ -440,9 +440,7 @@ describe('Copy to clipboard', () => {
     await renderApp();
     await openFile('/notes/a.md', '# Notes\n\nbody text');
     await screen.findAllByText('body text');
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
-    });
+    await chooseFromMenu('copy-formatted');
     await waitFor(() => expect(toastMessages()).toEqual(toasts));
     expect(api.writeClipboardHTML).toHaveBeenCalledTimes(1);
   });

@@ -10,6 +10,7 @@ import { CONTENT_WIDTHS, type ContentWidth } from '../lib/types';
 import { findMatches, clearMatches } from '../lib/find-walker';
 import { findScrollParent } from '../lib/find-scroller';
 import { classifyLink } from '../lib/link-target';
+import { findAnchorTarget } from '../lib/anchor';
 import { buildInjectionMap, TOKEN_CATEGORIES, type DesignTokens, type TokenCategory } from '../lib/design-md';
 import { stripFrontMatter } from '../lib/front-matter';
 import { localImageUrl } from '../lib/image-url';
@@ -103,13 +104,15 @@ function openInNewWindow(path: string) {
   });
 }
 
+// GitHub-style slugs: what markdown-toc and hand-written tables of contents
+// link to. Lowercase; letters, marks, numbers, "_" and "-" kept; other
+// punctuation dropped; each space becomes its own "-" ("A & B" -> "a--b").
 function slugifyHeading(text: string): string {
   return text
     .toLowerCase()
     .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-');
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, '')
+    .replace(/\s/g, '-');
 }
 
 const MAX_MATCHES = 1000;
@@ -254,7 +257,8 @@ export const MarkdownView = React.memo(
         const baseId = slugifyHeading(text) || `section-${level}`;
         const seen = headingIds.get(baseId) ?? 0;
         headingIds.set(baseId, seen + 1);
-        const id = seen === 0 ? baseId : `${baseId}-${seen + 1}`;
+        // GitHub numbers repeat slugs from -1: foo, foo-1, foo-2.
+        const id = seen === 0 ? baseId : `${baseId}-${seen}`;
         return { id, 'data-outline-id': id, 'data-outline-level': level };
       };
 
@@ -318,19 +322,9 @@ export const MarkdownView = React.memo(
       },
       a({ href, children, ...props }) {
         const scrollToAnchor = (hash: string) => {
-          // Footnotes and other in-document targets. A footnote's id is
-          // percent-encoded like its link, so the id as written is looked
-          // for first, then the decoded form.
-          const raw = hash.slice(1);
-          let decoded = raw;
-          try {
-            decoded = decodeURIComponent(raw);
-          } catch {
-            // A % that isn't an escape: only the id as written.
-          }
+          // Footnotes and other in-document targets.
           const root = bodyRef.current;
-          const ids = root ? Array.from(root.querySelectorAll<HTMLElement>('[id]')) : [];
-          const target = ids.find((el) => el.id === raw) ?? ids.find((el) => el.id === decoded);
+          const target = root ? findAnchorTarget(root, hash.slice(1)) : null;
           if (target) {
             target.scrollIntoView({ block: 'start' });
             // Focus follows, as with the browser's own jump, so Tab carries
