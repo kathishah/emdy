@@ -11,6 +11,7 @@ const VIEW_ONLY_ATTRIBUTES = ['data-line', 'node', 'tabindex'];
 /** Remove the view's own markup from `root`, a detached clone of the document. */
 export function stripLiveMarkup(root: HTMLElement): void {
   clearMatches(root);
+  root.querySelectorAll('.line-number-gutter').forEach((el) => el.remove());
   for (const name of VIEW_ONLY_ATTRIBUTES) {
     root.querySelectorAll(`[${name}]`).forEach((el) => el.removeAttribute(name));
   }

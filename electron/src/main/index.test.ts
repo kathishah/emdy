@@ -41,6 +41,7 @@ vi.mock('electron', () => ({
 vi.mock('electron-squirrel-startup', () => ({ default: false }));
 vi.mock('./ipc-handlers', () => ({ registerFileHandlers: () => undefined }));
 vi.mock('./settings-store', () => ({
+  getSettings: () => ({ lineNumbers: false }),
   registerSettingsHandlers: () => undefined,
   registerNudgeHandlers: () => undefined,
   nudgeTrackAppLaunch: () => undefined,

@@ -75,6 +75,7 @@ interface MarkdownViewProps {
   /** The reading column's setting and the zoom, which decide the width diagrams are laid out in. */
   contentWidth?: ContentWidth;
   zoom?: number;
+  lineNumbers?: boolean;
   filePath?: string | null;
   style?: React.CSSProperties;
   contentRef?: React.RefObject<HTMLDivElement | null>;
@@ -205,6 +206,7 @@ export const MarkdownView = React.memo(
       palette,
       contentWidth = 'default',
       zoom = 1,
+      lineNumbers = false,
       filePath,
       style,
       contentRef,
@@ -533,7 +535,7 @@ export const MarkdownView = React.memo(
 
 
     return (
-      <div className="markdown-view" style={style} ref={contentRef}>
+      <div className={`markdown-view${lineNumbers ? ' with-line-numbers' : ''}`} style={style} ref={contentRef}>
         <article className="markdown-body" ref={bodyRef}>
           <React.Fragment key={generationRef.current}>
             {designTokens?.name ? (
@@ -559,10 +561,67 @@ export const MarkdownView = React.memo(
             )}
           </React.Fragment>
         </article>
+        {lineNumbers && <LineNumberGutter articleRef={bodyRef} lineOffset={lineOffset} />}
       </div>
     );
   })
 );
+
+function LineNumberGutter({ articleRef, lineOffset }: {
+  articleRef: React.RefObject<HTMLElement | null>;
+  lineOffset: number;
+}) {
+  const [labels, setLabels] = useState<{ line: number; top: number }[]>([]);
+
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    const wrapper = article?.parentElement;
+    if (!article || !wrapper) return;
+    let frame = 0;
+    const measure = () => {
+      const top = wrapper.getBoundingClientRect().top;
+      const next = Array.from(article.children).flatMap((block) => {
+        const source = block.hasAttribute('data-line') ? block : block.querySelector('[data-line]');
+        const line = Number(source?.getAttribute('data-line'));
+        return line > 0 ? [{ line: line + lineOffset, top: block.getBoundingClientRect().top - top }] : [];
+      });
+      setLabels((prev) => prev.length === next.length && prev.every((label, i) =>
+        label.line === next[i].line && label.top === next[i].top) ? prev : next);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    const observe = () => {
+      resize?.disconnect();
+      resize?.observe(article);
+      for (const block of Array.from(article.children)) resize?.observe(block);
+      schedule();
+    };
+    const mutations = new MutationObserver(observe);
+    mutations.observe(article, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-line'] });
+    observe();
+    measure();
+    article.addEventListener('load', schedule, true);
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize?.disconnect();
+      mutations.disconnect();
+      article.removeEventListener('load', schedule, true);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [articleRef, lineOffset]);
+
+  return (
+    <div className="line-number-gutter" aria-hidden="true">
+      {labels.map(({ line, top }, index) => (
+        <span key={index} data-number={line} style={{ top }} />
+      ))}
+    </div>
+  );
+}
 
 const MAX_HIGHLIGHTED_LINES = 200;
 

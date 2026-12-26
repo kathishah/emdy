@@ -10,7 +10,7 @@ vi.mock('../lib/theme-provider', async (importOriginal) => {
   return { ...actual, applyTheme: vi.fn(actual.applyTheme) };
 });
 
-const saved: DisplaySettings = { fontFamily: 'sans', theme: 'light', colorTheme: 'warm', zoom: 1, contentWidth: 'default', minimap: true, outline: true };
+const saved: DisplaySettings = { fontFamily: 'sans', theme: 'light', colorTheme: 'warm', zoom: 1, contentWidth: 'default', minimap: true, outline: true, lineNumbers: false };
 const unsubscribe = vi.fn();
 
 // What the hook asks main for, and what it listens to.
@@ -50,6 +50,18 @@ function changeElsewhere(key: string, value: unknown) {
 }
 
 describe('useDisplaySettings', () => {
+  it('defaults line numbers off, persists a toggle, and follows other windows', async () => {
+    const { result } = await renderSettings();
+    expect(result.current.lineNumbers).toBe(false);
+    act(() => result.current.setLineNumbers(true));
+    expect(result.current.lineNumbers).toBe(true);
+    expect(api.setSetting).toHaveBeenCalledWith('lineNumbers', true);
+    api.setSetting.mockClear();
+    changeElsewhere('lineNumbers', false);
+    expect(result.current.lineNumbers).toBe(false);
+    expect(api.setSetting).not.toHaveBeenCalled();
+  });
+
   it('applies a change made in another window once, without saving it again', async () => {
     const { result } = await renderSettings();
     changeElsewhere('theme', 'dark');

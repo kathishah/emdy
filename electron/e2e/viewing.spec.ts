@@ -110,6 +110,48 @@ test('settings button opens and closes the settings modal', async () => {
   await expect(win.locator('.settings-overlay.active')).toHaveCount(0);
 });
 
+test('line numbers toggle, align after zoom, persist, and stay out of document copies', async () => {
+  const win = await launchTempFile('basic.md');
+  const current = launched;
+  if (!current) throw new Error('App did not launch');
+  const gutter = win.locator('.content-area .line-number-gutter');
+  await expect(gutter).toHaveCount(0);
+  await clickMenuItem(current.app, 'Show Line Numbers');
+  await expect(gutter.locator('span')).toHaveCount(5);
+  expect(await gutter.locator('span').evaluateAll((els) => els.map((el) => el.getAttribute('data-number'))))
+    .toEqual(['1', '3', '5', '7', '10']);
+  const checked = () => current.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()?.getMenuItemById('line-numbers')?.checked);
+  await expect.poll(checked).toBe(true);
+  const alignmentError = () => win.evaluate(() => {
+    const article = document.querySelector('.content-area .markdown-body');
+    const labels = document.querySelectorAll('.content-area .line-number-gutter span');
+    return Math.max(...Array.from(labels, (label, i) => Math.abs(
+      label.getBoundingClientRect().top - (article?.children[i].getBoundingClientRect().top ?? 0))));
+  });
+  await expect.poll(alignmentError).toBeLessThan(1);
+  await clickMenuItem(current.app, 'Zoom In');
+  await expect.poll(alignmentError).toBeLessThan(1);
+  await expect(win.locator('.minimap .line-number-gutter')).toHaveCount(0);
+  await win.getByRole('button', { name: 'Copy to clipboard' }).click();
+  await expect(win.locator('.toast')).toContainText('Copied');
+  const html = await current.app.evaluate(async ({ clipboard }) => {
+    const items = await clipboard.read();
+    const item = items.find((item) => item.types.includes('text/html'));
+    if (!item) throw new Error('Clipboard did not contain HTML');
+    return (await item.getType('text/html')).text();
+  });
+  expect(html).not.toContain('line-number-gutter');
+  await clickMenuItem(current.app, 'Toggle Edit Mode');
+  await expect(win.locator('.cm-lineNumbers')).toBeVisible();
+  const settings = JSON.parse(fs.readFileSync(path.join(current.userDataDir, 'settings.json'), 'utf8'));
+  expect(settings.lineNumbers).toBe(true);
+  await clickMenuItem(current.app, 'Show Line Numbers');
+  await expect(gutter).toHaveCount(0);
+  await expect.poll(checked).toBe(false);
+  await expect(win.locator('.cm-lineNumbers')).toBeVisible();
+});
+
 test('copy formatted writes to the clipboard and confirms', async () => {
   const win = await launchTempFile('basic.md');
   await win.getByRole('button', { name: 'Copy to clipboard' }).click();

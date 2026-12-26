@@ -65,7 +65,7 @@ export function EditorPane({ value, onChange, dark, viewRef, onHistory }: Editor
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
       ]}
       basicSetup={{
-        lineNumbers: false,
+        lineNumbers: true,
         foldGutter: false,
         highlightActiveLine: false,
         highlightActiveLineGutter: false,
