@@ -15,12 +15,14 @@ import { buildInjectionMap, TOKEN_CATEGORIES, type DesignTokens, type TokenCateg
 import { stripFrontMatter } from '../lib/front-matter';
 import { localImageUrl } from '../lib/image-url';
 import { remarkHideComments } from '../lib/remark-hide-comments';
+import { rehypeHeadingIds } from '../lib/rehype-heading-ids';
 import { countShownMatches, remarkSourceLines } from '../lib/remark-source-lines';
 import { buildDiagramTheme, type DiagramTheme } from '../lib/mermaid-theme';
 import { TokenVisualization } from './design/TokenVisualization';
 import { MermaidBlock } from './MermaidBlock';
 
 const REMARK_PLUGINS = [remarkGfm, remarkHideComments, remarkSourceLines];
+const REHYPE_PLUGINS = [rehypeHeadingIds];
 const MemoMarkdown = React.memo(Markdown);
 
 const CATEGORY_LABELS: Record<TokenCategory, string> = {
@@ -91,28 +93,10 @@ interface MarkdownViewProps {
   designAppendix?: boolean;
 }
 
-function getNodeText(node: React.ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(getNodeText).join('');
-  if (React.isValidElement<{ children?: React.ReactNode }>(node)) return getNodeText(node.props.children);
-  return '';
-}
-
 function openInNewWindow(path: string) {
   window.electronAPI.openInNewWindow(path).catch(() => {
     // Missing file or path outside the opened folder: nothing to open
   });
-}
-
-// GitHub-style slugs: what markdown-toc and hand-written tables of contents
-// link to. Lowercase; letters, marks, numbers, "_" and "-" kept; other
-// punctuation dropped; each space becomes its own "-" ("A & B" -> "a--b").
-function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, '')
-    .replace(/\s/g, '-');
 }
 
 const MAX_MATCHES = 1000;
@@ -250,22 +234,10 @@ export const MarkdownView = React.memo(
     }, [designTokens, injectionMap, designAppendix]);
 
     const components = useMemo<Components>(() => {
-      const headingIds = new Map<string, number>();
-      // Stable ids the outline panel lists and `#anchor` links scroll to.
-      const outlineAttrs = (children: React.ReactNode, level: number) => {
-        const text = getNodeText(children).trim() || `section-${level}`;
-        const baseId = slugifyHeading(text) || `section-${level}`;
-        const seen = headingIds.get(baseId) ?? 0;
-        headingIds.set(baseId, seen + 1);
-        // GitHub numbers repeat slugs from -1: foo, foo-1, foo-2.
-        const id = seen === 0 ? baseId : `${baseId}-${seen}`;
-        return { id, 'data-outline-id': id, 'data-outline-level': level };
-      };
-
       return {
-      h1({ children, ...props }) { return <h1 {...props} {...outlineAttrs(children, 1)}>{children}</h1>; },
+      h1({ children, ...props }) { return <h1 {...props}>{children}</h1>; },
       h2({ node, children, ...props }) {
-        const heading = <h2 {...props} {...outlineAttrs(children, 2)}>{children}</h2>;
+        const heading = <h2 {...props}>{children}</h2>;
         const line = node?.position?.start.line;
         const categories = line !== undefined && injectionMap ? injectionMap.get(line) : undefined;
         if (categories && designTokens) {
@@ -280,10 +252,10 @@ export const MarkdownView = React.memo(
         }
         return heading;
       },
-      h3({ children, ...props }) { return <h3 {...props} {...outlineAttrs(children, 3)}>{children}</h3>; },
-      h4({ children, ...props }) { return <h4 {...props} {...outlineAttrs(children, 4)}>{children}</h4>; },
-      h5({ children, ...props }) { return <h5 {...props} {...outlineAttrs(children, 5)}>{children}</h5>; },
-      h6({ children, ...props }) { return <h6 {...props} {...outlineAttrs(children, 6)}>{children}</h6>; },
+      h3({ children, ...props }) { return <h3 {...props}>{children}</h3>; },
+      h4({ children, ...props }) { return <h4 {...props}>{children}</h4>; },
+      h5({ children, ...props }) { return <h5 {...props}>{children}</h5>; },
+      h6({ children, ...props }) { return <h6 {...props}>{children}</h6>; },
       li({ children, ...props }) {
         const childArray = React.Children.toArray(children);
         const hasCheckbox = childArray.some(
@@ -539,7 +511,7 @@ export const MarkdownView = React.memo(
               </header>
             ) : null}
             <FenceContext.Provider value={fence}>
-              <MemoMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+              <MemoMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
                 {body}
               </MemoMarkdown>
             </FenceContext.Provider>

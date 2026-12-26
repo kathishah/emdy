@@ -1,10 +1,21 @@
 // Anchor lookup tolerant of slug dialects — and scoped. Heading ids are
-// GitHub-style (slugifyHeading in MarkdownView), but a hand-written or
+// GitHub-style (stamped by rehypeHeadingIds), but a hand-written or
 // generated TOC can use a different dialect — collapsed dashes ("a-b" for
 // "a--b"), encoded characters, or its own dedup numbering. The minimap
 // deep-clones the document, ids included, so lookups must stay inside the
 // document root: an unscoped getElementById can land on the hidden clone and
 // scroll a copy the user can't see.
+
+// GitHub-style slugs: what markdown-toc and hand-written tables of contents
+// link to. Lowercase; letters, marks, numbers, "_" and "-" kept; other
+// punctuation dropped; each space becomes its own "-" ("A & B" -> "a--b").
+export function slugifyHeading(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, '')
+    .replace(/\s/g, '-');
+}
 
 export function normalizeAnchorId(id: string): string {
   return id.toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '');
