@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { ListTree, PanelRight, Pencil } from 'lucide-react';
 
 const ICON = { size: 16, strokeWidth: 1.5 } as const;
-const FILENAME_MAX = 40;
 
 interface ToolbarProps {
   fileName: string | null;
@@ -17,20 +16,6 @@ interface ToolbarProps {
   editMode: boolean;
   dirty: boolean;
   onToggleEdit: () => void;
-}
-
-// Long names lose the middle of the stem, keeping the start, the end, and the
-// extension: "a-very-long-readme-file.md" -> "a-very-long-r…ile.md". The full
-// path stays one hover away on the `title` attribute.
-export function shortFileName(name: string, max = FILENAME_MAX): string {
-  if (name.length <= max) return name;
-  const dot = name.lastIndexOf('.');
-  const ext = dot > 0 ? name.slice(dot) : '';
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const room = Math.max(6, max - ext.length - 1);
-  const head = Math.ceil(room * 0.7);
-  const tail = Math.max(0, room - head);
-  return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
 }
 
 export function Toolbar({
@@ -90,7 +75,7 @@ export function Toolbar({
             title={filePath}
             onContextMenu={(e) => onFileContextMenu(e, filePath)}
           >
-            {shortFileName(fileName)}
+            {fileName}
             {dirty && <span className="toolbar-dirty-dot" aria-label="Unsaved changes" title="Unsaved changes" />}
           </span>
         )}

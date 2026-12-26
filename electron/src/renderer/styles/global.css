@@ -224,7 +224,8 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 260px;
+  /* Truncate only when it truly can't fit — the full path is on `title`. */
+  max-width: min(560px, 55vw);
   -webkit-app-region: drag;
   cursor: default;
 }

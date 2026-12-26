@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { Toolbar, shortFileName } from './Toolbar';
+import { Toolbar } from './Toolbar';
 
 function renderToolbar(overrides: Partial<React.ComponentProps<typeof Toolbar>> = {}) {
   const props: React.ComponentProps<typeof Toolbar> = {
@@ -38,26 +38,6 @@ describe('Toolbar filename', () => {
     const { props } = renderToolbar();
     fireEvent.contextMenu(screen.getByText('intro.md'));
     expect(props.onFileContextMenu).toHaveBeenCalledWith(expect.anything(), '/notes/intro.md');
-  });
-});
-
-describe('shortFileName', () => {
-  it('keeps short names whole', () => {
-    expect(shortFileName('intro.md')).toBe('intro.md');
-  });
-
-  it('collapses the middle of the stem and keeps the extension', () => {
-    const name = 'quarterly-engineering-review-notes-and-appendix.md';
-    const short = shortFileName(name);
-    expect(short.length).toBeLessThanOrEqual(40);
-    expect(short).toContain('…');
-    expect(short.startsWith('quarterly')).toBe(true);
-    expect(short.endsWith('.md')).toBe(true);
-  });
-
-  it('truncates a long extensionless name too', () => {
-    const short = shortFileName('a'.repeat(60));
-    expect(short.length).toBeLessThanOrEqual(40);
   });
 });
 

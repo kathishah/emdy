@@ -423,6 +423,7 @@ export function App() {
 
   const nav = useFileNavigation({
     scrollRef: scrollContainerRef,
+    contentRef,
     readFile: readFileForNavigation,
     show: showDocument,
     onReadError: handleNavigationReadError,

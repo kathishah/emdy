@@ -18,6 +18,10 @@ const ANCHOR_RETRY_FRAMES = 10;
 export interface UseFileNavigationArgs {
   /** The content scroller; only `scrollTop` is used. */
   scrollRef: RefObject<{ scrollTop: number } | null>;
+  /** The rendered document's root. Anchors are looked up inside it only — the
+   * minimap's clone repeats every heading id, so a document-wide
+   * getElementById can land on the hidden copy and scroll nothing visible. */
+  contentRef: RefObject<HTMLElement | null>;
   readFile: (path: string) => Promise<string>;
   /** Display a document: set content and path, clear error/deleted state. */
   show: (path: string, content: string) => void;
@@ -50,8 +54,8 @@ function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1) || path;
 }
 
-function findHeading(id: string): HTMLElement | null {
-  return findAnchorTarget(document, id);
+function findHeading(root: ParentNode | null, id: string): HTMLElement | null {
+  return findAnchorTarget(root ?? document, id);
 }
 
 function scrollHeadingIntoView(el: HTMLElement) {
@@ -95,7 +99,7 @@ export function useFileNavigation(args: UseFileNavigationArgs): FileNavigation {
     let frames = 0;
     let raf = 0;
     const attempt = () => {
-      const el = findHeading(pending.anchor);
+      const el = findHeading(argsRef.current.contentRef.current, pending.anchor);
       if (el) {
         scrollHeadingIntoView(el);
         return;
@@ -115,7 +119,7 @@ export function useFileNavigation(args: UseFileNavigationArgs): FileNavigation {
   const navigateAnchor = useCallback((id: string) => {
     const h = historyRef.current;
     if (!h) return;
-    const el = findHeading(id);
+    const el = findHeading(argsRef.current.contentRef.current, id);
     if (!el) return;
     tokenRef.current += 1;
     const top = argsRef.current.scrollRef.current?.scrollTop ?? 0;
