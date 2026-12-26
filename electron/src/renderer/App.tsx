@@ -42,6 +42,7 @@ import { isInsideFolder } from '../shared/paths';
 import { FILE_TOO_LARGE } from '../shared/read-errors';
 import { toggleInline, toggleHeading, togglePrefix, insertBlock, insertLink } from './lib/markdown-edits';
 import type { EditorView } from '@codemirror/view';
+import { openSearchPanel, findNext, findPrevious } from '@codemirror/search';
 
 type FindMode = 'multi-persistent' | 'zero' | 'over-cap';
 
@@ -195,6 +196,18 @@ export function App() {
     closeFind();
     setSearchVisible(true);
   }, [closeFind]);
+
+  // In edit mode CodeMirror owns find: its panel, its shortcuts, its matches.
+  // Returns whether it took the command (false in read mode or when the
+  // editor isn't mounted, e.g. preview layout).
+  const editorFind = useCallback((command: 'open' | 'next' | 'prev') => {
+    const view = editorViewRef.current;
+    if (!editRef.current?.editMode || !view) return false;
+    if (command === 'open') openSearchPanel(view);
+    else if (command === 'next') findNext(view);
+    else findPrevious(view);
+    return true;
+  }, []);
 
   const applyHighlight = useCallback((query: string, lineNumber?: number) => {
     if (fadeTimerRef.current) {
@@ -410,6 +423,7 @@ export function App() {
 
   const nav = useFileNavigation({
     scrollRef: scrollContainerRef,
+    contentRef,
     readFile: readFileForNavigation,
     show: showDocument,
     onReadError: handleNavigationReadError,
@@ -773,9 +787,10 @@ export function App() {
     onZoomOut: display.zoomOut,
     onZoomReset: display.resetZoom,
     onOpen: handleOpen,
-    onFind: handleOpenPalette,
-    onNextMatch: cycleMatchNext,
-    onPrevMatch: cycleMatchPrev,
+    onFind: () => { if (!editorFind('open')) handleOpenPalette(); },
+    onNextMatch: () => { if (!editorFind('next')) cycleMatchNext(); },
+    onPrevMatch: () => { if (!editorFind('prev')) cycleMatchPrev(); },
+    onToggleMinimap: () => display.setMinimap(!display.minimap),
   });
 
   useEffect(() => {
@@ -919,9 +934,10 @@ export function App() {
         case 'open': handleOpen(); break;
         case 'export-pdf': handleExportPDF(); break;
         case 'print': handlePrint(); break;
-        case 'find': handleOpenPalette(); break;
-        case 'find-next': cycleMatchNext(); break;
-        case 'find-previous': cycleMatchPrev(); break;
+        case 'find': if (!editorFind('open')) handleOpenPalette(); break;
+        case 'find-next': if (!editorFind('next')) cycleMatchNext(); break;
+        case 'find-previous': if (!editorFind('prev')) cycleMatchPrev(); break;
+        case 'copy-formatted': void handleCopyHTML(); break;
         case 'zoom-in': display.zoomIn(); break;
         case 'zoom-out': display.zoomOut(); break;
         case 'zoom-reset': display.resetZoom(); break;
@@ -930,17 +946,10 @@ export function App() {
         case 'file-save': editRef.current?.save(); break;
         case 'edit-toggle': editRef.current?.toggleEdit(); break;
         case 'toggle-sidebar': setSidebarVisible((v) => !v); break;
-        case 'toggle-minimap': display.setMinimap(!display.minimap); break;
         case 'toggle-line-numbers': display.setLineNumbers(!display.lineNumbers); break;
-        case 'font-sans': display.setFontFamily('sans'); break;
-        case 'font-serif': display.setFontFamily('serif'); break;
-        case 'font-mono': display.setFontFamily('mono'); break;
-        case 'theme-light': display.setTheme('light'); break;
-        case 'theme-dark': display.setTheme('dark'); break;
-        case 'theme-system': display.setTheme('system'); break;
-        case 'theme-warm': display.setColorTheme('warm'); break;
-        case 'theme-cool': display.setColorTheme('cool'); break;
-        case 'theme-neutral': display.setColorTheme('neutral'); break;
+        case 'width-default': display.setContentWidth('default'); break;
+        case 'width-wide': display.setContentWidth('wide'); break;
+        case 'settings': setSettingsVisible(true); break;
         case 'show-about': setAboutVisible(true); break;
         // Forget any update shown earlier, so the dialog asks main what it has
         // now, even when it's already open.
@@ -1040,7 +1049,7 @@ export function App() {
     window.electronAPI.reportReady();
 
     return () => { removeMenu(); removeFileOpen(); removeDirOpen(); removeDropRejected(); removeRestore(); };
-  }, [handleOpen, handleExportPDF, handlePrint, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, guardedGoBack, guardedGoForward]);
+  }, [handleOpen, handleExportPDF, handlePrint, display, addToast, closeFind, handleOpenPalette, cycleMatchNext, cycleMatchPrev, resetHistory, guardedGoBack, guardedGoForward, editorFind, handleCopyHTML]);
 
   // Mouse back/forward buttons
   useEffect(() => {
@@ -1287,34 +1296,15 @@ export function App() {
       }}>
         {showToolbar && (
           <Toolbar
-            zoom={display.zoom}
-            fontFamily={display.fontFamily}
             fileName={filePath ? filePath.split('/').pop() || null : null}
             filePath={filePath}
             onFileContextMenu={handleFileContextMenu}
-            onZoomIn={display.zoomIn}
-            onZoomOut={display.zoomOut}
-            onZoomReset={display.resetZoom}
-            onFontChange={display.setFontFamily}
-            contentWidth={display.contentWidth}
-            onContentWidthChange={display.setContentWidth}
-            sidebarVisible={sidebarVisible}
-            hasSidebar={dirEntries !== null}
-            onToggleSidebar={() => setSidebarVisible((v) => !v)}
             outlineVisible={outlineVisible}
             hasOutline={outlineHeadings.length > 0}
             onToggleOutline={() => display.setOutline(!display.outline)}
             minimapVisible={minimapVisible}
             onToggleMinimap={() => display.setMinimap(!display.minimap)}
-            onSearch={handleOpenPalette}
-            onExportPDF={handleExportPDF}
-            onCopyHTML={handleCopyHTML}
-            onOpenSettings={() => setSettingsVisible(true)}
             hasContent={content !== null}
-            canGoBack={nav.canGoBack}
-            canGoForward={nav.canGoForward}
-            onBack={guardedGoBack}
-            onForward={guardedGoForward}
             editMode={edit.editMode}
             dirty={edit.dirty}
             onToggleEdit={() => edit.toggleEdit()}
@@ -1334,6 +1324,8 @@ export function App() {
         onClose={() => setSettingsVisible(false)}
         theme={display.theme}
         colorTheme={display.colorTheme}
+        fontFamily={display.fontFamily}
+        onFontChange={display.setFontFamily}
         systemAccentColor={display.systemAccentColor}
         onThemeChange={display.setTheme}
         onColorThemeChange={display.setColorTheme}

@@ -430,6 +430,21 @@ describe('MarkdownView links within the document', () => {
     expect(scrolled.mock.contexts[0]).toBe(nextSteps);
     expect(scrolled.mock.contexts[1]).toBe(resume);
   });
+
+  it('gives headings GitHub-style ids, including repeats numbered from -1', () => {
+    const { container } = renderLinks('## A & B\n\n## Café\n\n## A & B\n');
+    const ids = Array.from(container.querySelectorAll('h2'), (h) => h.id);
+    expect(ids).toEqual(['a--b', 'café', 'a--b-1']);
+  });
+
+  it('scrolls a TOC link written in a different slug dialect to the heading', () => {
+    // The heading's GitHub-style id is a--b; an older or hand-written TOC
+    // links #a-b. The dash-collapsed fallback still lands on it.
+    const { container, scrolled } = renderLinks('[To A & B](#a-b)\n\n## A & B\n');
+    fireEvent.click(screen.getByRole('link', { name: 'To A & B' }));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.contexts[0]).toBe(container.querySelector('h2'));
+  });
 });
 
 describe('MarkdownView document switch while find is applied', () => {

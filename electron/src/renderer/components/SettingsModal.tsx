@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import type { AppTheme, ColorThemeName } from '../lib/types';
+import type { AppTheme, ColorThemeName, FontFamily } from '../lib/types';
 import { useTransition } from '../hooks/useTransition';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
@@ -11,6 +11,8 @@ interface SettingsModalProps {
   systemAccentColor?: string;
   onThemeChange: (theme: AppTheme) => void;
   onColorThemeChange: (colorTheme: ColorThemeName) => void;
+  fontFamily: FontFamily;
+  onFontChange: (fontFamily: FontFamily) => void;
   minimap: boolean;
   outline: boolean;
   onToggleMinimap: (on: boolean) => void;
@@ -21,6 +23,12 @@ const appearances: { value: AppTheme; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
   { value: 'system', label: 'System' },
+];
+
+const fonts: { value: FontFamily; label: string; family: string }[] = [
+  { value: 'sans', label: 'Sans', family: 'var(--font-sans)' },
+  { value: 'serif', label: 'Serif', family: 'var(--font-serif)' },
+  { value: 'mono', label: 'Mono', family: 'var(--font-mono)' },
 ];
 
 const colorThemes: { value: ColorThemeName; label: string; swatch: string }[] = [
@@ -39,6 +47,8 @@ export function SettingsModal({
   systemAccentColor,
   onThemeChange,
   onColorThemeChange,
+  fontFamily,
+  onFontChange,
   minimap,
   outline,
   onToggleMinimap,
@@ -102,6 +112,25 @@ export function SettingsModal({
                 aria-checked={theme === a.value}
               >
                 {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-section">
+          <label className="settings-label">Font</label>
+          <div className="settings-options settings-grid-3" role="radiogroup" aria-label="Font">
+            {fonts.map((f) => (
+              <button
+                key={f.value}
+                className={`settings-option${fontFamily === f.value ? ' active' : ''}`}
+                style={{ fontFamily: f.family }}
+                onClick={() => onFontChange(f.value)}
+                role="radio"
+                aria-checked={fontFamily === f.value}
+                aria-label={`${f.label} font`}
+              >
+                {f.label}
               </button>
             ))}
           </div>

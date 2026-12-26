@@ -440,10 +440,36 @@ describe('Copy to clipboard', () => {
     await renderApp();
     await openFile('/notes/a.md', '# Notes\n\nbody text');
     await screen.findAllByText('body text');
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
-    });
+    await chooseFromMenu('copy-formatted');
     await waitFor(() => expect(toastMessages()).toEqual(toasts));
     expect(api.writeClipboardHTML).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TOC anchor jumps', () => {
+  it('clicking a table-of-contents link scrolls the document heading, not the minimap clone', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const doc = [
+      '# Doc',
+      '',
+      '- [Setup & Install](#setup--install)',
+      '',
+      '## Setup & Install',
+      '',
+      'body text',
+    ].join('\n');
+    await renderApp();
+    await openFile('/notes/toc.md', doc);
+    // The minimap's deep clone repeats every heading id and every text node;
+    // wait for it to exist before clicking.
+    await waitFor(() => expect(document.querySelector('.minimap-content h2')).not.toBeNull());
+
+    const real = document.querySelector('.markdown-body h2');
+    expect(real?.id).toBe('setup--install');
+    fireEvent.click(screen.getByRole('link', { name: 'Setup & Install' }));
+
+    expect(scrollSpy.mock.instances).toContain(real);
+    expect(scrollSpy.mock.instances).not.toContain(document.querySelector('.minimap-content h2'));
+    scrollSpy.mockRestore();
   });
 });

@@ -8,11 +8,14 @@ interface ShortcutHandlers {
   onFind?: () => void;
   onNextMatch?: () => void;
   onPrevMatch?: () => void;
+  onToggleMinimap?: () => void;
 }
 
 export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // CodeMirror (edit mode) marks keys it handled; don't act on them again.
+      if (e.defaultPrevented) return;
       const meta = e.metaKey || e.ctrlKey;
 
       if (meta && (e.key === '=' || e.key === '+')) {
@@ -36,6 +39,9 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
       } else if (meta && e.key === 'g' && e.shiftKey && handlers.onPrevMatch) {
         e.preventDefault();
         handlers.onPrevMatch();
+      } else if (meta && e.shiftKey && e.key === 'M' && handlers.onToggleMinimap) {
+        e.preventDefault();
+        handlers.onToggleMinimap();
       }
     };
 

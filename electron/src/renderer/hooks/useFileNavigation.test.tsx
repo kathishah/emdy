@@ -8,16 +8,21 @@ const FILES: Record<string, string> = {
   '/n/c.md': 'C',
 };
 
+let contentRoot: HTMLElement;
+
 function addHeading(id: string): HTMLElement {
   const el = document.createElement('h2');
   el.id = id;
-  document.body.appendChild(el);
+  contentRoot.appendChild(el);
   return el;
 }
 
 function setup(files: Record<string, string> = { ...FILES }) {
   const scroller = { scrollTop: 0 };
   const scrollRef = { current: scroller };
+  contentRoot = document.createElement('div');
+  document.body.appendChild(contentRoot);
+  const contentRef = { current: contentRoot as HTMLElement | null };
   const readFile = vi.fn(async (path: string) => {
     if (!(path in files)) throw new Error(`ENOENT ${path}`);
     return files[path];
@@ -27,9 +32,9 @@ function setup(files: Record<string, string> = { ...FILES }) {
   const onNavigate = vi.fn();
   const announce = vi.fn();
   const hook = renderHook(() =>
-    useFileNavigation({ scrollRef, readFile, show, onReadError, onNavigate, announce })
+    useFileNavigation({ scrollRef, contentRef, readFile, show, onReadError, onNavigate, announce })
   );
-  return { hook, scroller, files, readFile, show, onReadError, onNavigate, announce };
+  return { hook, scroller, files, readFile, show, onReadError, onNavigate, announce, contentRoot };
 }
 
 let scrollSpy: ReturnType<typeof vi.spyOn>;
@@ -170,6 +175,31 @@ describe('useFileNavigation', () => {
     act(() => hook.result.current.reset('/n/a.md'));
     act(() => hook.result.current.navigateAnchor('nope'));
     expect(hook.result.current.canGoBack).toBe(false);
+  });
+
+  it('navigateAnchor finds a heading whose id is written in another slug dialect', () => {
+    const { hook } = setup();
+    // A GitHub-slugged TOC writes a--b for "A & B"; an older Emdy TOC or a
+    // hand-written one may write a-b. The dash-collapsed fallback matches.
+    const target = addHeading('a--b');
+    act(() => hook.result.current.reset('/n/a.md'));
+    act(() => hook.result.current.navigateAnchor('a-b'));
+    expect(scrollSpy.mock.instances.at(-1)).toBe(target);
+    expect(hook.result.current.canGoBack).toBe(true);
+  });
+
+  it('navigateAnchor ignores a same-id element outside the document (the minimap clone)', () => {
+    const { hook } = setup();
+    // The minimap deep-clones the rendered doc, so every heading id exists
+    // twice. getElementById would find the clone's copy when it sorts first
+    // in the DOM; the lookup is scoped to the content root instead.
+    const clone = document.createElement('h2');
+    clone.id = 'overview';
+    document.body.insertBefore(clone, document.body.firstChild);
+    const real = addHeading('overview');
+    act(() => hook.result.current.reset('/n/a.md'));
+    act(() => hook.result.current.navigateAnchor('overview'));
+    expect(scrollSpy.mock.instances.at(-1)).toBe(real);
   });
 
   it('navigateTo(path, anchor) loads the file and scrolls to the heading once it exists', async () => {

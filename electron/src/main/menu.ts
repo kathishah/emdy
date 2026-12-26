@@ -10,7 +10,7 @@ export interface RecentMenu {
   clear: () => void;
 }
 
-export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: RecentMenu, lineNumbers = false) {
+export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: RecentMenu, lineNumbers = false, contentWidth = 'default') {
   const isMac = process.platform === 'darwin';
   const isDev = !app.isPackaged;
   const home = app.getPath('home');
@@ -55,6 +55,12 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
     ] : []),
     ...(!isMac ? [
       { type: 'separator' as const },
+      {
+        label: 'Settings…',
+        accelerator: 'CmdOrCtrl+,',
+        click: () => sendEvent('settings'),
+      },
+      { type: 'separator' as const },
       { role: 'quit' as const },
     ] : []),
   ];
@@ -72,6 +78,12 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           click: () => sendEvent('check-for-updates'),
         },
         { type: 'separator' as const },
+        {
+          label: 'Settings…',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => sendEvent('settings'),
+        },
+        { type: 'separator' as const },
         { role: 'services' as const },
         { type: 'separator' as const },
         { role: 'hide' as const },
@@ -85,17 +97,23 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
       label: 'File',
       submenu: fileSubmenu,
     },
-    ...(hasFile ? [
-      {
-        label: 'Edit',
-        submenu: [
-          { role: 'undo' as const },
-          { role: 'redo' as const },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' as const },
+        { role: 'redo' as const },
+        { type: 'separator' as const },
+        { role: 'cut' as const },
+        { role: 'copy' as const },
+        { role: 'paste' as const },
+        { role: 'selectAll' as const },
+        ...(hasFile ? [
           { type: 'separator' as const },
-          { role: 'cut' as const },
-          { role: 'copy' as const },
-          { role: 'paste' as const },
-          { role: 'selectAll' as const },
+          {
+            label: 'Copy as Formatted Text',
+            accelerator: 'CmdOrCtrl+Shift+C',
+            click: () => sendEvent('copy-formatted'),
+          },
           { type: 'separator' as const },
           {
             label: 'Find...',
@@ -113,9 +131,9 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
             accelerator: 'CmdOrCtrl+Shift+G',
             click: () => sendEvent('find-previous'),
           },
-        ],
-      },
-    ] : []),
+        ] : []),
+      ],
+    },
     {
       label: 'View',
       submenu: [
@@ -133,6 +151,7 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
         {
           label: 'Toggle Edit Mode',
           accelerator: 'CmdOrCtrl+E',
+          enabled: hasFile,
           click: () => sendEvent('edit-toggle'),
         },
         { type: 'separator' as const },
@@ -147,9 +166,22 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           click: () => sendEvent('zoom-out'),
         },
         {
-          label: 'Actual Size',
+          label: 'Reset Zoom',
           accelerator: 'CmdOrCtrl+0',
           click: () => sendEvent('zoom-reset'),
+        },
+        { type: 'separator' as const },
+        {
+          label: 'Default Reading Width',
+          type: 'radio',
+          checked: contentWidth === 'default',
+          click: () => sendEvent('width-default'),
+        },
+        {
+          label: 'Wide Reading Width',
+          type: 'radio',
+          checked: contentWidth === 'wide',
+          click: () => sendEvent('width-wide'),
         },
         { type: 'separator' as const },
         {
@@ -163,50 +195,6 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           type: 'checkbox',
           checked: lineNumbers,
           click: () => sendEvent('toggle-line-numbers'),
-        },
-        {
-          label: 'Toggle Minimap',
-          accelerator: 'CmdOrCtrl+Shift+M',
-          click: () => sendEvent('toggle-minimap'),
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Sans Serif Font',
-          click: () => sendEvent('font-sans'),
-        },
-        {
-          label: 'Serif Font',
-          click: () => sendEvent('font-serif'),
-        },
-        {
-          label: 'Monospace Font',
-          click: () => sendEvent('font-mono'),
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Warm Color Theme',
-          click: () => sendEvent('theme-warm'),
-        },
-        {
-          label: 'Cool Color Theme',
-          click: () => sendEvent('theme-cool'),
-        },
-        {
-          label: 'Neutral Color Theme',
-          click: () => sendEvent('theme-neutral'),
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Light Theme',
-          click: () => sendEvent('theme-light'),
-        },
-        {
-          label: 'Dark Theme',
-          click: () => sendEvent('theme-dark'),
-        },
-        {
-          label: 'System Theme',
-          click: () => sendEvent('theme-system'),
         },
         { type: 'separator' as const },
         ...(isDev ? [{ role: 'toggleDevTools' as const }] : []),
@@ -235,6 +223,10 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           label: 'About Emdy',
           click: () => sendEvent('show-about'),
         },
+        ...(!isMac ? [{
+          label: 'Check for Updates…',
+          click: () => sendEvent('check-for-updates'),
+        }] : []),
       ],
     },
   ];

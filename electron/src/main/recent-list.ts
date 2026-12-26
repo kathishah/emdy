@@ -16,8 +16,16 @@ export function parseRecents(raw: unknown): string[] {
   return [...new Set(paths)].slice(0, MAX_RECENTS);
 }
 
-/** The path as Open Recent shows it, with the home folder written as ~. */
+const MAX_LABEL = 60;
+
+/** The path as Open Recent shows it, with the home folder written as ~ and
+ * long paths losing their middle so the filename stays visible. */
 export function recentLabel(filePath: string, home: string): string {
-  if (filePath === home) return '~';
-  return filePath.startsWith(`${home}/`) ? `~${filePath.slice(home.length)}` : filePath;
+  const label = filePath === home ? '~'
+    : filePath.startsWith(`${home}/`) ? `~${filePath.slice(home.length)}`
+    : filePath;
+  if (label.length <= MAX_LABEL) return label;
+  const head = Math.ceil((MAX_LABEL - 1) * 0.35);
+  const tail = MAX_LABEL - 1 - head;
+  return `${label.slice(0, head)}…${label.slice(-tail)}`;
 }

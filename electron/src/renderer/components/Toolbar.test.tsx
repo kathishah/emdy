@@ -1,38 +1,19 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { Toolbar } from './Toolbar';
 
 function renderToolbar(overrides: Partial<React.ComponentProps<typeof Toolbar>> = {}) {
   const props: React.ComponentProps<typeof Toolbar> = {
-    zoom: 100,
-    fontFamily: 'sans',
     fileName: 'intro.md',
     filePath: '/notes/intro.md',
     onFileContextMenu: vi.fn(),
-    onZoomIn: vi.fn(),
-    onZoomOut: vi.fn(),
-    onZoomReset: vi.fn(),
-    onFontChange: vi.fn(),
-    contentWidth: 'wide',
-    onContentWidthChange: vi.fn(),
-    sidebarVisible: false,
-    hasSidebar: false,
-    onToggleSidebar: vi.fn(),
     outlineVisible: false,
-    hasOutline: false,
+    hasOutline: true,
     onToggleOutline: vi.fn(),
     minimapVisible: false,
     onToggleMinimap: vi.fn(),
-    onSearch: vi.fn(),
-    onExportPDF: vi.fn(),
-    onCopyHTML: vi.fn(),
-    onOpenSettings: vi.fn(),
     hasContent: true,
-    canGoBack: false,
-    canGoForward: false,
-    onBack: vi.fn(),
-    onForward: vi.fn(),
     editMode: false,
     dirty: false,
     onToggleEdit: vi.fn(),
@@ -41,62 +22,65 @@ function renderToolbar(overrides: Partial<React.ComponentProps<typeof Toolbar>> 
   return { ...render(<Toolbar {...props} />), props };
 }
 
-describe('Toolbar back/forward', () => {
-  it('renders Back and Forward buttons with shortcut tooltips', () => {
+describe('Toolbar filename', () => {
+  it('shows the file name and the full path on hover', () => {
+    renderToolbar({ fileName: 'intro.md', filePath: '/notes/intro.md' });
+    const name = screen.getByText('intro.md');
+    expect(name).toHaveAttribute('title', '/notes/intro.md');
+  });
+
+  it('marks unsaved changes with a dirty dot', () => {
+    renderToolbar({ dirty: true });
+    expect(screen.getByLabelText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  it('right-clicking the name opens the file context menu', () => {
+    const { props } = renderToolbar();
+    fireEvent.contextMenu(screen.getByText('intro.md'));
+    expect(props.onFileContextMenu).toHaveBeenCalledWith(expect.anything(), '/notes/intro.md');
+  });
+});
+
+describe('Toolbar buttons', () => {
+  it('shows only Edit, outline and minimap — everything else lives in the menus', () => {
     renderToolbar();
-    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute('data-tooltip', 'Back  ⌘[');
-    expect(screen.getByRole('button', { name: 'Forward' })).toHaveAttribute('data-tooltip', 'Forward  ⌘]');
+    const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(['Edit', 'Toggle outline', 'Toggle minimap']);
   });
 
-  it('marks both aria-disabled and ignores clicks when there is nowhere to go', () => {
-    const { props } = renderToolbar({ canGoBack: false, canGoForward: false });
-    const back = screen.getByRole('button', { name: 'Back' });
-    const forward = screen.getByRole('button', { name: 'Forward' });
-    expect(back).toHaveAttribute('aria-disabled', 'true');
-    expect(forward).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(back);
-    fireEvent.click(forward);
-    expect(props.onBack).not.toHaveBeenCalled();
-    expect(props.onForward).not.toHaveBeenCalled();
+  it('toggles edit mode and reflects it as pressed', () => {
+    const { props } = renderToolbar({ editMode: false });
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    expect(edit).toHaveAttribute('data-tooltip', 'Edit  ⌘E');
+    fireEvent.click(edit);
+    expect(props.onToggleEdit).toHaveBeenCalledTimes(1);
   });
 
-  it('enables each button independently and calls its handler', () => {
-    const { props } = renderToolbar({ canGoBack: true, canGoForward: false });
-    const back = screen.getByRole('button', { name: 'Back' });
-    const forward = screen.getByRole('button', { name: 'Forward' });
-    expect(back).toHaveAttribute('aria-disabled', 'false');
-    expect(forward).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(back);
-    expect(props.onBack).toHaveBeenCalledTimes(1);
-    fireEvent.click(forward);
-    expect(props.onForward).not.toHaveBeenCalled();
+  it('reads as Done editing in edit mode', () => {
+    renderToolbar({ editMode: true });
+    expect(screen.getByRole('button', { name: 'Done editing' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('calls onForward when forward is enabled', () => {
-    const { props } = renderToolbar({ canGoForward: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
-    expect(props.onForward).toHaveBeenCalledTimes(1);
+  it('hides the outline button when the document has no headings', () => {
+    renderToolbar({ hasOutline: false });
+    expect(screen.queryByRole('button', { name: 'Toggle outline' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Toggle minimap' })).toBeInTheDocument();
   });
 
-  it('takes part in the toolbar arrow-key navigation', () => {
-    renderToolbar();
-    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute('data-toolbar-btn');
-    expect(screen.getByRole('button', { name: 'Forward' })).toHaveAttribute('data-toolbar-btn');
-  });
-
-  it('stays visible when the window is narrow enough to collapse the toolbar', () => {
-    renderToolbar();
-    act(() => {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Forward' })).toBeInTheDocument();
-  });
-
-  it('is not shown when no document is open', () => {
+  it('shows no buttons when no document is open', () => {
     renderToolbar({ hasContent: false, fileName: null, filePath: null });
-    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+
+  it('supports arrow-key roving between the buttons', () => {
+    renderToolbar();
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    const outline = screen.getByRole('button', { name: 'Toggle outline' });
+    const minimap = screen.getByRole('button', { name: 'Toggle minimap' });
+    expect(edit.tabIndex).toBe(0);
+    fireEvent.keyDown(edit.closest('.toolbar') as HTMLElement, { key: 'ArrowRight' });
+    expect(outline).toHaveFocus();
+    fireEvent.keyDown(edit.closest('.toolbar') as HTMLElement, { key: 'ArrowRight' });
+    expect(minimap).toHaveFocus();
   });
 });
