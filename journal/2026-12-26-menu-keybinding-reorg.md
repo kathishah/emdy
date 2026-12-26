@@ -29,3 +29,15 @@
 - `useKeyboardShortcuts` still duplicates menu accelerators for `⌘O`, `⌘F`, `⌘G`, `⌘⇧G`, `⌘=`, `⌘-`, `⌘0` — one-owner-per-shortcut cleanup not done.
 - "Smart Copy" (⌘C falling back to formatted whole-doc on empty selection) discussed, not chosen.
 - `menu.test.ts:147` guards duplicate accelerators within the template but not menu-vs-renderer collisions.
+
+---
+
+## Round 2 (same branch, commit `660a3a0`)
+
+| Area | Change |
+| --- | --- |
+| Toolbar | Slimmed to filename + **Edit, outline, minimap** only. Removed: sidebar, back/forward, zoom group, width segmented control, search, font dropdown, copy, export, settings gear, and the narrow-window overflow menu. All those commands remain menu/shortcut-only (`⌘B`, `⌘[`, `⌘]`, `⌘=`, `⌘F`, `⌘⇧C`, `⌘⇧E`, `⌘,`). |
+| Filenames | `shortFileName()` middle-truncates long toolbar names keeping the extension; `recentLabel()` middle-truncates Open Recent paths past 60 chars. |
+| Edit Mode menu | `Toggle Edit Mode ⌘E` was already in View — now `enabled: hasFile` so it greys out without a document. |
+| **TOC link bug** | Root cause: `slugifyHeading` made ASCII-collapsed slugs (`a & b`→`a-b`, `Café`→`caf`, dupes→`foo-2`) while TOCs are authored for GitHub's slugger (`a--b`, `café`, `foo-1`). `navigateAnchor` did a strict `getElementById` → silent no-op; the outline worked because it uses `data-outline-id`. **Fix:** heading ids are now GitHub-style + `findAnchorTarget` (`lib/anchor.ts`) tries exact → lowercase → percent-decoded → dash-collapsed normalized match, shared by `useFileNavigation` and `MarkdownView.scrollToAnchor`. |
+| Tests | `Toolbar.test.tsx` rewritten for the slim toolbar; new unit tests for slug dialects and GitHub ids; new e2e fixture `toc.md` + spec asserting a `#setup--install` TOC link scrolls (e2e not run locally — needs `npm run test:e2e` which packages the app); e2e specs updated to drive removed controls via menus/`⇧⌘M`. |
