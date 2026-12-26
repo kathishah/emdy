@@ -99,6 +99,20 @@ function viewMenu(): Item[] {
   return template.find((item) => item.label === 'View')?.submenu as Item[];
 }
 
+describe('View menu line numbers', () => {
+  it('shows a checked toggle that sends the renderer event', () => {
+    const sendEvent = vi.fn();
+    buildMenu(sendEvent, true, { paths: [], open: vi.fn(), clear: vi.fn() }, true);
+    const item = viewMenu().find((item) => item.id === 'line-numbers');
+    if (!item) throw new Error('Missing line numbers menu item');
+    expect(item).toMatchObject({ label: 'Show Line Numbers', type: 'checkbox', checked: true });
+    click(item);
+    expect(sendEvent).toHaveBeenCalledWith('toggle-line-numbers');
+    buildMenu(sendEvent, true, { paths: [], open: vi.fn(), clear: vi.fn() });
+    expect(viewMenu().find((item) => item.id === 'line-numbers')?.checked).toBe(false);
+  });
+});
+
 describe('View menu back/forward', () => {
   const sendEvent = vi.fn();
   const recent = { paths: [], open: vi.fn(), clear: vi.fn() };

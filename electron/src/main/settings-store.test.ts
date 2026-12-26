@@ -68,6 +68,22 @@ function setFrom(sender: number, key: string, value: unknown) {
 const changed = (key: string, value: unknown) => ['settings:changed', key, value];
 
 describe('settings:set', () => {
+  it('persists line numbers, broadcasts them, and refreshes the menu', async () => {
+    const onChange = vi.fn();
+    store.registerSettingsHandlers(onChange);
+    const other = new FakeWindow(2);
+    electron.windows.push(other);
+    expect(store.getSettings().lineNumbers).toBe(false);
+    setFrom(1, 'lineNumbers', true);
+    expect(other.sent).toEqual([changed('lineNumbers', true)]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    setFrom(1, 'lineNumbers', 'true');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    vi.resetModules();
+    const restored = await import('./settings-store');
+    expect(restored.getSettings().lineNumbers).toBe(true);
+  });
+
   it('sends the change to every other window, and not back to the one that made it', () => {
     const a = new FakeWindow(1);
     const b = new FakeWindow(2);

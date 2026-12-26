@@ -21,6 +21,12 @@ describe('buildCopyHtml', () => {
     host.remove();
   });
 
+  it('omits the viewer gutter without altering the live document', async () => {
+    host.innerHTML = '<article class="markdown-body"><p>Just prose.</p></article><div class="line-number-gutter" aria-hidden="true"><span data-number="1"></span></div>';
+    expect(await prepareCopyHtml(host)).toBe('<article class="markdown-body"><p>Just prose.</p></article>');
+    expect(host.querySelector('.line-number-gutter')).not.toBeNull();
+  });
+
   it('returns plain innerHTML unchanged when there is no design content', () => {
     host.innerHTML = '<div class="markdown-body"><p>Just prose.</p></div>';
     expect(buildCopyHtml(host)).toBe(host.innerHTML);

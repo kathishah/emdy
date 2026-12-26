@@ -1654,6 +1654,36 @@ input:focus:not(:focus-visible),
   outline: none;
 }
 
+.markdown-view.with-line-numbers {
+  position: relative;
+  padding-left: 3.5em;
+  box-sizing: border-box;
+}
+
+.line-number-gutter {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3em;
+  pointer-events: none;
+  user-select: none;
+  color: var(--text-muted);
+  font-family: monospace;
+  font-size: 0.75em;
+  line-height: 1.7;
+}
+
+.line-number-gutter span {
+  position: absolute;
+  right: 0;
+}
+
+.line-number-gutter span::before { content: attr(data-number); }
+
+@media print {
+  .line-number-gutter { display: none; }
+  .markdown-view.with-line-numbers { padding-left: 0; }
+}
+
 .markdown-body {
   width: 100%;
   min-width: 0;

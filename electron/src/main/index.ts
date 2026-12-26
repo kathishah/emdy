@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
 import { registerFileHandlers } from './ipc-handlers';
-import { registerSettingsHandlers, registerNudgeHandlers, nudgeTrackAppLaunch } from './settings-store';
+import { getSettings, registerSettingsHandlers, registerNudgeHandlers, nudgeTrackAppLaunch } from './settings-store';
 import { registerFileWatcher } from './file-watcher';
 import { registerExportHandlers } from './pdf-export';
 import { buildMenu } from './menu';
@@ -83,7 +83,7 @@ ipcMain.handle('window:toggle-maximize', (event) => {
 
 registerFileHandlers();
 registerWindowHandlers();
-registerSettingsHandlers();
+registerSettingsHandlers(() => { void rebuildMenu(); });
 registerFileWatcher();
 registerExportHandlers();
 registerNudgeHandlers();
@@ -160,7 +160,7 @@ app.on('ready', () => {
   // Until Emdy sets its menu, Electron's default one is up, with Reload and
   // Toggle Developer Tools. So it goes in now, and again once the recent
   // paths have been checked.
-  buildMenu(sendMenuEvent, focusedWindowHasFile(), { paths: [], open: openRecent, clear: clearRecents });
+  buildMenu(sendMenuEvent, focusedWindowHasFile(), { paths: [], open: openRecent, clear: clearRecents }, getSettings().lineNumbers);
   void rebuildMenu();
   onRecentsChange(rebuildMenu);
   onWindowFocus(rebuildMenu);
@@ -233,10 +233,11 @@ async function rebuildMenu() {
   const paths = await recentPaths();
   if (run !== menuRun) return;
   const hasFile = focusedWindowHasFile();
-  const signature = `${hasFile}|${paths.join('\n')}`;
+  const { lineNumbers } = getSettings();
+  const signature = `${hasFile}|${lineNumbers}|${paths.join('\n')}`;
   if (signature === lastMenuSignature) return;
   lastMenuSignature = signature;
-  buildMenu(sendMenuEvent, hasFile, { paths, open: openRecent, clear: clearRecents });
+  buildMenu(sendMenuEvent, hasFile, { paths, open: openRecent, clear: clearRecents }, lineNumbers);
 }
 
 // An entry that no longer opens (moved, deleted, unreadable) drops off the list.

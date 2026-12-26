@@ -26,6 +26,33 @@ function setup(initialHighlight: HighlightState | null = null, onMatchesChanged 
   return { ...utils, ref, onMatchesChanged };
 }
 
+describe('MarkdownView line numbers', () => {
+  const content = '---\ntitle: Notes\n---\n# Heading\n\nA paragraph\non two lines.\n\n<!-- hidden -->\n\n- One\n- Two\n\n| A | B |\n| - | - |\n| x | y |\n\n```js\nconst x = 1;\n```';
+  const numbers = (container: HTMLElement) => Array.from(container.querySelectorAll('.line-number-gutter [data-number]'), (el) => Number(el.getAttribute('data-number')));
+
+  it('defaults to hidden and toggles without remounting the document', () => {
+    const { container, rerender } = render(<MarkdownView content={content} colors={colors} />);
+    const heading = container.querySelector('h1');
+    expect(container.querySelector('.line-number-gutter')).toBeNull();
+    rerender(<MarkdownView content={content} colors={colors} lineNumbers />);
+    expect(numbers(container)).toEqual([4, 6, 11, 14, 18]);
+    expect(container.querySelector('h1')).toBe(heading);
+    expect(container.querySelector('.line-number-gutter')?.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.line-number-gutter')?.textContent).toBe('');
+    expect(container.querySelector('.markdown-body .line-number-gutter')).toBeNull();
+    rerender(<MarkdownView content={content} colors={colors} />);
+    expect(container.querySelector('.line-number-gutter')).toBeNull();
+    expect(container.querySelector('h1')).toBe(heading);
+  });
+
+  it('updates source numbers after a document edit', async () => {
+    const { container, rerender } = render(<MarkdownView content={'# First\n\nText'} colors={colors} lineNumbers />);
+    expect(numbers(container)).toEqual([1, 3]);
+    rerender(<MarkdownView content={'# First\n\n\nText'} colors={colors} lineNumbers />);
+    await waitFor(() => expect(numbers(container)).toEqual([1, 4]));
+  });
+});
+
 describe('MarkdownView highlight integration', () => {
   it('renders no marks when highlight is null', async () => {
     const { container, onMatchesChanged } = setup(null);

@@ -24,7 +24,7 @@ export function getSettings(): Settings {
   return { ...current };
 }
 
-export function registerSettingsHandlers() {
+export function registerSettingsHandlers(onChange?: () => void) {
   ipcMain.handle('settings:get', () => {
     return { ...current };
   });
@@ -37,6 +37,7 @@ export function registerSettingsHandlers() {
     if (typeof key !== 'string' || !validateSetting(key, value)) return;
     (current as unknown as Record<string, unknown>)[key] = value;
     save(current);
+    onChange?.();
     // Other windows follow; the sender already applied it.
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {

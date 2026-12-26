@@ -38,6 +38,7 @@ export function useDisplaySettings() {
       contentWidth: normalizeContentWidth(saved.contentWidth),
       minimap: normalizeFlag(saved.minimap),
       outline: normalizeFlag(saved.outline),
+      lineNumbers: saved.lineNumbers === true,
     };
     // Apply theme synchronously so the first paint uses the correct colors
     applyTheme(next.colorTheme, resolveAppearance(next.theme));
@@ -64,6 +65,7 @@ export function useDisplaySettings() {
           contentWidth: normalizeContentWidth(saved.contentWidth),
           minimap: normalizeFlag(saved.minimap),
           outline: normalizeFlag(saved.outline),
+          lineNumbers: saved.lineNumbers === true,
         };
         if (
           prev.fontFamily === next.fontFamily &&
@@ -72,7 +74,8 @@ export function useDisplaySettings() {
           prev.zoom === next.zoom &&
           prev.contentWidth === next.contentWidth &&
           prev.minimap === next.minimap &&
-          prev.outline === next.outline
+          prev.outline === next.outline &&
+          prev.lineNumbers === next.lineNumbers
         ) return prev;
         return next;
       });
@@ -139,6 +142,11 @@ export function useDisplaySettings() {
     window.electronAPI.setSetting('minimap', minimap);
   }, []);
 
+  const setLineNumbers = useCallback((lineNumbers: boolean) => {
+    setSettings((s) => ({ ...s, lineNumbers }));
+    window.electronAPI.setSetting('lineNumbers', lineNumbers);
+  }, []);
+
   const setOutline = useCallback((outline: boolean) => {
     setSettings((s) => ({ ...s, outline }));
     window.electronAPI.setSetting('outline', outline);
@@ -178,6 +186,7 @@ export function useDisplaySettings() {
     setContentWidth,
     setMinimap,
     setOutline,
+    setLineNumbers,
     zoomIn,
     zoomOut,
     resetZoom,

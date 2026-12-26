@@ -10,7 +10,7 @@ export interface RecentMenu {
   clear: () => void;
 }
 
-export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: RecentMenu) {
+export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: RecentMenu, lineNumbers = false) {
   const isMac = process.platform === 'darwin';
   const isDev = !app.isPackaged;
   const home = app.getPath('home');
@@ -156,6 +156,13 @@ export function buildMenu(sendEvent: MenuCallback, hasFile: boolean, recent: Rec
           label: 'Toggle Sidebar',
           accelerator: 'CmdOrCtrl+B',
           click: () => sendEvent('toggle-sidebar'),
+        },
+        {
+          id: 'line-numbers',
+          label: 'Show Line Numbers',
+          type: 'checkbox',
+          checked: lineNumbers,
+          click: () => sendEvent('toggle-line-numbers'),
         },
         {
           label: 'Toggle Minimap',

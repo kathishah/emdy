@@ -931,6 +931,7 @@ export function App() {
         case 'edit-toggle': editRef.current?.toggleEdit(); break;
         case 'toggle-sidebar': setSidebarVisible((v) => !v); break;
         case 'toggle-minimap': display.setMinimap(!display.minimap); break;
+        case 'toggle-line-numbers': display.setLineNumbers(!display.lineNumbers); break;
         case 'font-sans': display.setFontFamily('sans'); break;
         case 'font-serif': display.setFontFamily('serif'); break;
         case 'font-mono': display.setFontFamily('mono'); break;
@@ -1181,6 +1182,7 @@ export function App() {
                   colors={display.resolvedColors}
                   palette={palette}
                   contentWidth={display.contentWidth}
+                  lineNumbers={display.lineNumbers}
                   zoom={display.zoom}
                   filePath={filePath}
                   style={markdownStyle}
@@ -1214,6 +1216,7 @@ export function App() {
                   colors={display.resolvedColors}
                   palette={palette}
                   contentWidth={display.contentWidth}
+                  lineNumbers={display.lineNumbers}
                   zoom={display.zoom}
                   filePath={filePath}
                   style={markdownStyle}
@@ -1237,6 +1240,7 @@ export function App() {
                 colors={display.resolvedColors}
                 palette={palette}
                 contentWidth={display.contentWidth}
+                lineNumbers={display.lineNumbers}
                 zoom={display.zoom}
                 filePath={filePath}
                 style={markdownStyle}

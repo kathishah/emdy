@@ -25,6 +25,7 @@ export interface DisplaySettings {
   contentWidth: ContentWidth;
   minimap: boolean;
   outline: boolean;
+  lineNumbers: boolean;
 }
 
 export interface NudgeState {

@@ -10,6 +10,7 @@ export interface Settings {
   contentWidth: string;
   minimap: boolean;
   outline: boolean;
+  lineNumbers: boolean;
 }
 
 export const defaults: Settings = {
@@ -20,6 +21,7 @@ export const defaults: Settings = {
   contentWidth: 'wide',
   minimap: true,
   outline: true,
+  lineNumbers: false,
 };
 
 const VALID_FONT_FAMILIES = new Set(['sans', 'serif', 'mono']);
@@ -36,6 +38,7 @@ export function validateSetting(key: string, value: unknown): boolean {
     case 'contentWidth': return typeof value === 'string' && VALID_CONTENT_WIDTHS.has(value);
     case 'minimap': return typeof value === 'boolean';
     case 'outline': return typeof value === 'boolean';
+    case 'lineNumbers': return typeof value === 'boolean';
     default: return false;
   }
 }

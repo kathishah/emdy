@@ -24,6 +24,7 @@ describe('EditorPane', () => {
     const { container } = render(<EditorPane value="# Notes" onChange={onChange} dark={false} viewRef={viewRef} />);
     await waitFor(() => expect(viewRef.current).not.toBeNull());
     expect(container.querySelector('.cm-content')?.textContent).toBe('# Notes');
+    expect(container.querySelector('.cm-lineNumbers')?.textContent).toContain('1');
     expect(container.querySelector('[aria-label="Markdown source"]')).not.toBeNull();
   });
 
