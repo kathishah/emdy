@@ -160,7 +160,7 @@ app.on('ready', () => {
   // Until Emdy sets its menu, Electron's default one is up, with Reload and
   // Toggle Developer Tools. So it goes in now, and again once the recent
   // paths have been checked.
-  buildMenu(sendMenuEvent, focusedWindowHasFile(), { paths: [], open: openRecent, clear: clearRecents }, getSettings().lineNumbers);
+  buildMenu(sendMenuEvent, focusedWindowHasFile(), { paths: [], open: openRecent, clear: clearRecents }, getSettings().lineNumbers, getSettings().contentWidth);
   void rebuildMenu();
   onRecentsChange(rebuildMenu);
   onWindowFocus(rebuildMenu);
@@ -178,9 +178,8 @@ app.on('ready', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  // No windows means no files open: quit rather than stay resident (macOS too).
+  app.quit();
 });
 
 app.on('activate', handleActivate);
@@ -233,11 +232,11 @@ async function rebuildMenu() {
   const paths = await recentPaths();
   if (run !== menuRun) return;
   const hasFile = focusedWindowHasFile();
-  const { lineNumbers } = getSettings();
-  const signature = `${hasFile}|${lineNumbers}|${paths.join('\n')}`;
+  const { lineNumbers, contentWidth } = getSettings();
+  const signature = `${hasFile}|${lineNumbers}|${contentWidth}|${paths.join('\n')}`;
   if (signature === lastMenuSignature) return;
   lastMenuSignature = signature;
-  buildMenu(sendMenuEvent, hasFile, { paths, open: openRecent, clear: clearRecents }, lineNumbers);
+  buildMenu(sendMenuEvent, hasFile, { paths, open: openRecent, clear: clearRecents }, lineNumbers, contentWidth);
 }
 
 // An entry that no longer opens (moved, deleted, unreadable) drops off the list.

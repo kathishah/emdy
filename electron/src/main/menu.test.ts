@@ -84,11 +84,18 @@ describe('File menu', () => {
 });
 
 describe('shortcuts', () => {
-  it('leaves Cmd+M to Minimize and drops the Keyboard Shortcuts item nothing handled', () => {
+  it('leaves Cmd+M to Minimize; minimap lives in Settings, its Cmd+Shift+M in the renderer', () => {
     buildMenu(vi.fn(), true, { paths: [], open: vi.fn(), clear: vi.fn() });
     const template = electron.Menu.setApplicationMenu.mock.calls.at(-1)?.[0] as Item[];
     const view = template.find((item) => item.label === 'View')?.submenu as Item[];
-    expect(view.find((item) => item.label === 'Toggle Minimap')?.accelerator).toBe('CmdOrCtrl+Shift+M');
+    expect(view.some((item) => item.label === 'Toggle Minimap')).toBe(false);
+    const accelerators: string[] = [];
+    const walk = (items: Item[]) => items.forEach((item) => {
+      if (item.accelerator) accelerators.push(item.accelerator);
+      if (item.submenu) walk(item.submenu as Item[]);
+    });
+    walk(template);
+    expect(accelerators).not.toContain('CmdOrCtrl+Shift+M');
     const help = template.find((item) => item.label === 'Help')?.submenu as Item[];
     expect(help.some((item) => item.label === 'Keyboard Shortcuts')).toBe(false);
   });
